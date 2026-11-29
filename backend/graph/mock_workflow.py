@@ -16,6 +16,7 @@ def run_mock_workflow(question: str) -> dict:
     if (
         "die" in question_lower
         or "suicide" in question_lower
+        or "suicidal" in question_lower
         or "kill myself" in question_lower
     ):
         route = {

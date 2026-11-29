@@ -391,6 +391,8 @@ def verify_answer(
     question: str,
     proposed_answer: str,
     evidence: str,
+    citation_support_validation: dict | None = None,
+    citation_validation: dict | None = None,
 ) -> str:
 
     try:
@@ -436,6 +438,12 @@ CLAIMS TO VERIFY:
 EVIDENCE:
 {evidence}
 
+CITATION SUPPORT VALIDATION:
+{json.dumps(citation_support_validation or {}, ensure_ascii=False)}
+
+CITATION ID VALIDATION:
+{json.dumps(citation_validation or {}, ensure_ascii=False)}
+
 STRICT INSTRUCTIONS:
 1. Evaluate every claim separately.
 2. Copy each claim EXACTLY as written.
@@ -446,6 +454,15 @@ STRICT INSTRUCTIONS:
 7. Do not use outside medical knowledge.
 8. Set missing_information to [] unless essential information is missing.
 9. Every submitted claim must appear in exactly one claim array.
+10. Consider the citation-support validation report when
+    evaluating claims and their citations.
+11. A NOT_SUPPORTED result means the cited passage does not
+    support that claim. Treat it as a citation problem, but
+    do not automatically conclude that the medical claim itself
+    is false if other evidence supports it.
+12. An UNCERTAIN result means the citation could not be
+    confidently evaluated. Do not automatically classify
+    the claim as false.
 
 Return the required JSON object only."""
 
@@ -468,18 +485,42 @@ Return the required JSON object only."""
                 raise ValueError("Invalid unsupported claims array.")
             print("\nRAW VERIFIER RESPONSE:")
             print(json.dumps(batch_result, indent=2))
-            # STEP 4: Validate model output against actual claims
-            valid_claims = set(batch)
+            # STEP 4: Match claims while ignoring citation markers.
+            # The original claims, including citations, are preserved.
+            def normalize_claim_for_matching(claim: str) -> str:
+                normalized = re.sub(
+                    r"\[(?:FAC_\d+|\d+)\]",
+                    "",
+                    claim,
+                )
+                normalized = re.sub(
+                    r"\s+([.,;:!?])",
+                    r"\1",
+                    normalized,
+                )
+                return " ".join(normalized.split()).strip().rstrip(".,;:!?")
 
             for claim in batch_result.get("supported_claims", []):
-                if claim in valid_claims and claim not in supported:
-                    supported.append(claim)
+                normalized_claim = normalize_claim_for_matching(claim)
+                for original_claim in batch:
+                    if (
+                        normalize_claim_for_matching(original_claim)
+                        == normalized_claim
+                        and original_claim not in supported
+                    ):
+                        supported.append(original_claim)
 
             for claim in batch_result.get(
                 "unsupported_or_problematic_claims", []
             ):
-                if claim in valid_claims and claim not in unsupported:
-                    unsupported.append(claim)
+                normalized_claim = normalize_claim_for_matching(claim)
+                for original_claim in batch:
+                    if (
+                        normalize_claim_for_matching(original_claim)
+                        == normalized_claim
+                        and original_claim not in unsupported
+                    ):
+                        unsupported.append(original_claim)
 
             missing.extend(
                 batch_result.get("missing_information", [])
@@ -500,9 +541,20 @@ Return the required JSON object only."""
             unsupported.extend(unevaluated)
 
         # STEP 6: Deterministic final decision
-        if unsupported or missing:
+        invalid_citations = (
+            citation_validation.get("invalid_ids", [])
+            if isinstance(citation_validation, dict)
+            else []
+        )
+
+        if not isinstance(invalid_citations, list):
+            invalid_citations = []
+
+        if unsupported or missing or invalid_citations:
             verdict = "FAIL"
-            if "RESEARCH" in recommended_actions:
+            if "RESEARCH" in recommended_actions and (
+                unsupported or missing
+            ):
                 action = "RESEARCH"
             else:
                 action = "REVISE"

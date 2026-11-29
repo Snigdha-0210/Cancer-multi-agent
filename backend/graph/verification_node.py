@@ -95,10 +95,20 @@ def verification_node(state: AgentState) -> AgentState:
         state["verification_confidence"] = "LOW"
         return state
 
+    citation_support_validation = state.get(
+        "faculty_citation_support_validation",
+        {},
+    )
+    citation_validation = state.get(
+        "faculty_citation_validation",
+        {},
+    )
     verification_result = verify_answer(
         question=question,
         proposed_answer=proposed_answer,
         evidence=evidence,
+        citation_support_validation=citation_support_validation,
+        citation_validation=citation_validation,
     )
 
     print()

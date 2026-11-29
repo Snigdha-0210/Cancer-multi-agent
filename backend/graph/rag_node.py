@@ -28,6 +28,16 @@ def rag_node(state: AgentState) -> AgentState:
         [],
     )
 
+    state["faculty_citation_support_validation"] = result.get(
+        "citation_support_validation",
+        {},
+    )
+
+    state["faculty_citation_validation"] = result.get(
+        "citation_validation",
+        {},
+    )
+
     return state
 
 

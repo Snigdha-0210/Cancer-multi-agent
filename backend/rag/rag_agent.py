@@ -256,9 +256,9 @@ def validate_faculty_citations(
         for index in range(1, len(retrieved_chunks) + 1)
     }
 
-    # Find all FAC citations used by the generated answer.
+    # Find all citation-like references in the answer.
     found_ids = re.findall(
-        r"\[FAC_\d+\]",
+        r"\[(?:FAC_\d+|\d+)\]",
         answer,
     )
 
@@ -671,6 +671,32 @@ STRICT CITATION REQUIREMENTS:
     )
 
     # --------------------------------------------------------
+    # Validate whether cited sources support each claim
+    # --------------------------------------------------------
+
+    citation_support_validation = validate_citation_support(
+        answer,
+        retrieved_chunks,
+    )
+
+    print()
+    print("=" * 70)
+    print("CITATION SUPPORT VALIDATION")
+    print("=" * 70)
+    print(
+        "Supported claims:",
+        citation_support_validation["supported"],
+    )
+    print(
+        "Unsupported claims:",
+        citation_support_validation["not_supported"],
+    )
+    print(
+        "Uncertain claims:",
+        citation_support_validation["uncertain"],
+    )
+
+    # --------------------------------------------------------
     # Build source list
     # --------------------------------------------------------
 
@@ -714,6 +740,7 @@ STRICT CITATION REQUIREMENTS:
         "sources": sources,
         "retrieved_chunks": retrieved_chunks,
         "citation_validation": citation_validation,
+        "citation_support_validation": citation_support_validation,
     }
 
 

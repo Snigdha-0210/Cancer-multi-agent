@@ -21,6 +21,8 @@ class AgentState(TypedDict, total=False):
     faculty_evidence: str
     faculty_sources: list[dict[str, Any]]
     faculty_retrieved_chunks: list[dict[str, Any]]
+    faculty_citation_support_validation: dict[str, Any]
+    faculty_citation_validation: dict[str, Any]
 
     # ---------------------------------------------------------
     # CURRENT EXTERNAL RESEARCH

@@ -107,14 +107,61 @@ Return a normal patient-friendly answer, not JSON.
 """
 
 
+CITATION_VALIDATION_PROMPT = """
+You are a strict evidence-support validator for a
+cancer information RAG system.
+
+Your task is to determine whether a specific source
+directly supports a specific factual claim.
+
+RULES:
+
+1. Use ONLY the source text provided.
+2. Do not use general medical knowledge.
+3. Compare the meaning of the claim with the meaning
+   of the source, not just their exact wording.
+4. Accept faithful paraphrases and semantically
+   equivalent statements as SUPPORTED.
+5. Do not require the claim to repeat the exact words
+   used in the source.
+6. A source discussing the same general topic does
+   not automatically support the claim.
+7. Every important factual detail in the claim must
+   be supported by the source.
+8. If the source supports only part of the claim,
+   classify the entire claim as NOT_SUPPORTED.
+9. If the evidence is ambiguous or insufficient,
+   classify it as UNCERTAIN.
+10. Do not invent evidence or add outside facts.
+
+DECISION GUIDE:
+
+- SUPPORTED: The source directly supports the claim,
+  including through faithful paraphrasing.
+- NOT_SUPPORTED: The source does not support the
+  claim, or an important detail is contradicted.
+- UNCERTAIN: The source is ambiguous or insufficient
+  to decide.
+
+Return ONLY one of these exact labels:
+
+SUPPORTED
+NOT_SUPPORTED
+UNCERTAIN
+"""
+
+
 # ============================================================
 # OLLAMA CALL
 # ============================================================
 
-def ask_ollama(prompt: str) -> str:
+def ask_ollama(
+    prompt: str,
+    system_prompt: str = SYSTEM_PROMPT,
+) -> str:
     payload = {
         "model": MODEL_NAME,
-        "system": SYSTEM_PROMPT,
+        "system": system_prompt,
         "prompt": prompt,
         "stream": False,
     }
@@ -127,7 +174,9 @@ def ask_ollama(prompt: str) -> str:
     )
 
     with urllib.request.urlopen(request) as response:
-        result = json.loads(response.read().decode("utf-8"))
+        result = json.loads(
+            response.read().decode("utf-8")
+        )
 
     return result["response"]
 
@@ -249,6 +298,186 @@ def validate_faculty_citations(
         "valid_ids": valid_citations,
         "invalid_ids": invalid_citations,
         "cited_sources": cited_sources,
+    }
+
+
+def validate_citation_support(
+    answer: str,
+    retrieved_chunks: list[dict],
+) -> dict:
+    """
+    Check whether each cited source directly supports
+    the factual sentence associated with its citation.
+
+    Each citation is checked against its own source.
+    """
+
+    results = []
+
+    # Build the citation ID-to-source mapping.
+    source_map = {
+        f"FAC_{index}": chunk
+        for index, chunk in enumerate(
+            retrieved_chunks,
+            start=1,
+        )
+    }
+
+    # Ignore the Sources section because it contains
+    # citation references, not factual answer claims.
+    answer_body = answer.split(
+        "Sources:",
+        1,
+    )[0]
+
+    # Process the answer one line at a time.
+    for line in answer_body.splitlines():
+
+        line = line.strip()
+
+        if not line:
+            continue
+
+        # Remove common Markdown bullet formatting.
+        line = re.sub(
+            r"^[-*]\s*",
+            "",
+            line,
+        )
+
+        # Split a line into individual sentences.
+        sentences = re.split(
+            r"(?<=[.!?])\s+",
+            line,
+        )
+
+        for sentence in sentences:
+
+            citation_ids = re.findall(
+                r"\[FAC_\d+\]",
+                sentence,
+            )
+
+            if not citation_ids:
+                continue
+
+            # Remove citation markers to obtain the claim.
+            claim = re.sub(
+                r"\[FAC_\d+\]",
+                "",
+                sentence,
+            ).strip()
+
+            if not claim:
+                continue
+
+            # Check every citation independently.
+            for citation in dict.fromkeys(citation_ids):
+
+                citation_id = citation.strip("[]")
+
+                source = source_map.get(
+                    citation_id
+                )
+
+                # Unknown citation IDs are not checked here.
+                # The existing ID validator handles those.
+                if source is None:
+                    continue
+
+                source_text = source.get(
+                    "text",
+                    "",
+                )
+
+                validation_prompt = f"""
+FACTUAL CLAIM:
+
+{claim}
+
+CITED SOURCE ID:
+
+{citation_id}
+
+CITED SOURCE TEXT:
+
+{source_text}
+
+Does this exact source directly support the factual claim?
+
+Return only one label:
+SUPPORTED
+NOT_SUPPORTED
+UNCERTAIN
+"""
+
+                try:
+
+                    model_response = ask_ollama(
+                        validation_prompt,
+                        system_prompt=CITATION_VALIDATION_PROMPT,
+                    )
+
+                    status = (
+                        model_response.strip()
+                        .upper()
+                        .strip(" .\n\t")
+                    )
+
+                    if status not in {
+                        "SUPPORTED",
+                        "NOT_SUPPORTED",
+                        "UNCERTAIN",
+                    }:
+                        status = "UNCERTAIN"
+
+                except Exception as error:
+
+                    print(
+                        f"Citation validation failed "
+                        f"for {citation_id}: {error}"
+                    )
+
+                    status = "UNCERTAIN"
+
+                results.append({
+                    "claim": claim,
+                    "citation_id": citation_id,
+                    "status": status,
+                    "document": source.get(
+                        "document",
+                        "Unknown document",
+                    ),
+                    "page_start": source.get(
+                        "page_start",
+                        "Unknown",
+                    ),
+                    "page_end": source.get(
+                        "page_end",
+                        source.get("page_start", "Unknown"),
+                    ),
+                })
+
+    return {
+        "results": results,
+
+        "supported": [
+            item
+            for item in results
+            if item["status"] == "SUPPORTED"
+        ],
+
+        "not_supported": [
+            item
+            for item in results
+            if item["status"] == "NOT_SUPPORTED"
+        ],
+
+        "uncertain": [
+            item
+            for item in results
+            if item["status"] == "UNCERTAIN"
+        ],
     }
 
 

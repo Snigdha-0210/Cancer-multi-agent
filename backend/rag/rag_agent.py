@@ -108,42 +108,29 @@ Return a normal patient-friendly answer, not JSON.
 
 
 CITATION_VALIDATION_PROMPT = """
-You are a strict evidence-support validator for a
-cancer information RAG system.
+You are a factual evidence-support checker.
+Your task is to compare ONE factual claim with ONE cited
+source. Use only the source text provided.
 
-Your task is to determine whether a specific source
-directly supports a specific factual claim.
+DECISION RULES:
 
-RULES:
+1. Answer SUPPORTED if the source explicitly establishes
+   every important factual detail in the claim.
+2. Faithful paraphrases and semantically equivalent
+   statements count as SUPPORTED.
+3. If the claim and source contain identical factual
+   information, ALWAYS answer SUPPORTED.
+4. Answer NOT_SUPPORTED if an important detail is absent
+   from the source or contradicted by it.
+5. Answer UNCERTAIN only when the source is ambiguous
+   or its meaning cannot be determined reliably.
+6. Do not use outside knowledge or assumptions.
+7. Do not reject a claim merely because it uses different
+   wording from the source.
+8. Judge only the specific claim, not the general topic
+   discussed by the source.
 
-1. Use ONLY the source text provided.
-2. Do not use general medical knowledge.
-3. Compare the meaning of the claim with the meaning
-   of the source, not just their exact wording.
-4. Accept faithful paraphrases and semantically
-   equivalent statements as SUPPORTED.
-5. Do not require the claim to repeat the exact words
-   used in the source.
-6. A source discussing the same general topic does
-   not automatically support the claim.
-7. Every important factual detail in the claim must
-   be supported by the source.
-8. If the source supports only part of the claim,
-   classify the entire claim as NOT_SUPPORTED.
-9. If the evidence is ambiguous or insufficient,
-   classify it as UNCERTAIN.
-10. Do not invent evidence or add outside facts.
-
-DECISION GUIDE:
-
-- SUPPORTED: The source directly supports the claim,
-  including through faithful paraphrasing.
-- NOT_SUPPORTED: The source does not support the
-  claim, or an important detail is contradicted.
-- UNCERTAIN: The source is ambiguous or insufficient
-  to decide.
-
-Return ONLY one of these exact labels:
+Return exactly ONE label, without explanation:
 
 SUPPORTED
 NOT_SUPPORTED
@@ -330,6 +317,13 @@ def validate_citation_support(
         1,
     )[0]
 
+    # Join wrapped lines while preserving separate bullet items.
+    answer_body = re.sub(
+        r"\n(?!\s*[-*]\s)",
+        " ",
+        answer_body,
+    )
+
     # Process the answer one line at a time.
     for line in answer_body.splitlines():
 
@@ -347,7 +341,7 @@ def validate_citation_support(
 
         # Split a line into individual sentences.
         sentences = re.split(
-            r"(?<=[.!?])\s+",
+            r"(?<=[.!?])\s+(?!\[FAC_\d+\])|(?<=\])\s+",
             line,
         )
 

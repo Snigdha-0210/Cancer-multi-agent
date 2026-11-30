@@ -426,6 +426,7 @@ def verify_answer(
         supported = []
         unsupported = []
         missing = []
+        reported_missing = []
         confidences = []
         recommended_actions = []
 
@@ -533,9 +534,15 @@ Return the required JSON object only."""
                     ):
                         unsupported.append(original_claim)
 
-            missing.extend(
-                batch_result.get("missing_information", [])
-            )
+            batch_missing = batch_result.get("missing_information", [])
+
+            if (
+                not isinstance(batch_missing, list)
+                or not all(isinstance(item, str) for item in batch_missing)
+            ):
+                raise ValueError("Invalid missing_information array.")
+
+            reported_missing.extend(batch_missing)
 
             confidences.append(
                 batch_result.get("confidence", "LOW")
@@ -543,6 +550,129 @@ Return the required JSON object only."""
             recommended_actions.append(
                 batch_result.get("recommended_action", "RESEARCH")
             )
+
+        # STEP 4B: Check whether reported omissions are essential.
+        # Uncertain or malformed checks retain omissions and fail closed.
+
+        missing_candidates = list(dict.fromkeys(
+            item.strip()
+            for item in reported_missing
+            if item.strip()
+        ))
+
+        if missing_candidates:
+            relevance_system_prompt = """
+Classify each proposed omission using ONLY the supplied question,
+answer, and evidence.
+
+ESSENTIAL:
+The omission prevents a correct answer, materially changes its
+meaning, or creates a medical safety or eligibility problem.
+
+NONESSENTIAL:
+The omission is outside the question's scope and is not needed
+for an accurate or safe answer.
+
+Patient eligibility, age, disease-stage, prior-treatment,
+contraindication, and safety restrictions must not be dismissed
+when relevant to the question.
+
+When uncertain, classify as essential.
+Copy each item exactly. Do not invent or rewrite items.
+
+Return ONLY JSON:
+{
+  "essential_missing_information": [],
+  "nonessential_missing_information": []
+}
+"""
+
+            relevance_user_prompt = f"""
+USER QUESTION:
+{question}
+
+PROPOSED ANSWER:
+{proposed_answer}
+
+SUPPLIED EVIDENCE:
+{evidence}
+
+OMISSIONS:
+{json.dumps(missing_candidates, ensure_ascii=False)}
+"""
+
+            try:
+                relevance_output_schema = {
+                    "type": "object",
+                    "properties": {
+                        "essential_missing_information": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "maxItems": 5,
+                        },
+                        "nonessential_missing_information": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "maxItems": 5,
+                        },
+                    },
+                    "required": [
+                        "essential_missing_information",
+                        "nonessential_missing_information",
+                    ],
+                    "additionalProperties": False,
+                }
+
+                relevance_response = ask_ollama(
+                    system_prompt=relevance_system_prompt,
+                    user_prompt=relevance_user_prompt,
+                    output_schema=relevance_output_schema,
+                )
+                relevance_data = json.loads(relevance_response)
+
+                if not isinstance(relevance_data, dict):
+                    raise ValueError("Invalid relevance-check JSON.")
+
+                essential = relevance_data.get(
+                    "essential_missing_information"
+                )
+                nonessential = relevance_data.get(
+                    "nonessential_missing_information"
+                )
+
+                if (
+                    not isinstance(essential, list)
+                    or not isinstance(nonessential, list)
+                    or not all(isinstance(x, str) for x in essential)
+                    or not all(isinstance(x, str) for x in nonessential)
+                ):
+                    raise ValueError("Invalid relevance-check arrays.")
+
+                essential_set = {
+                    normalize_claim_for_matching(x) for x in essential
+                }
+                nonessential_set = {
+                    normalize_claim_for_matching(x) for x in nonessential
+                }
+
+                confirmed_nonessential = nonessential_set - essential_set
+
+                missing = [
+                    item for item in missing_candidates
+                    if normalize_claim_for_matching(item)
+                    not in confirmed_nonessential
+                ]
+
+                print("\\nMISSING-INFORMATION RELEVANCE CHECK:")
+                print("Proposed:", len(missing_candidates))
+                print("Retained:", len(missing))
+                print("Discarded as nonessential:",
+                      len(missing_candidates) - len(missing))
+
+            except Exception as relevance_error:
+                missing = missing_candidates
+                print("\\nRELEVANCE CHECK ERROR:", relevance_error)
+                print("All omissions retained for safety.")
 
         # STEP 5: Check whether every claim was evaluated
         evaluated = set(supported) | set(unsupported)

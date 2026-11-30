@@ -1,6 +1,5 @@
 from backend.graph.workflow import (
     route_after_verification,
-    verification_node_with_counter,
     MAX_VERIFICATION_ATTEMPTS,
 )
 
@@ -10,41 +9,41 @@ def test_pass():
         "verification_status": "PASS",
         "verification_attempts": 1,
     }
-
     result = route_after_verification(state)
-
-    print("TEST 1 — PASS")
-    print("Expected: final")
-    print("Actual:  ", result)
-    print()
+    assert result == "final", (
+        f"Expected final, got {result}"
+    )
+    print("PASS: Successful verification -> final")
 
 
 def test_fail_first_attempt():
     state = {
         "verification_status": "FAIL",
         "verification_attempts": 1,
+        "route": {
+            "current_research": True,
+        },
     }
-
     result = route_after_verification(state)
-
-    print("TEST 2 — FAIL, first attempt")
-    print("Expected: retry_research")
-    print("Actual:  ", result)
-    print()
+    assert result == "retry_research", (
+        f"Expected retry_research, got {result}"
+    )
+    print("PASS: First failure -> retry research")
 
 
 def test_fail_second_attempt():
     state = {
         "verification_status": "FAIL",
         "verification_attempts": MAX_VERIFICATION_ATTEMPTS,
+        "route": {
+            "current_research": True,
+        },
     }
-
     result = route_after_verification(state)
-
-    print("TEST 3 — FAIL, maximum attempts")
-    print("Expected: verification_failed")
-    print("Actual:  ", result)
-    print()
+    assert result == "verification_failed", (
+        f"Expected verification_failed, got {result}"
+    )
+    print("PASS: Maximum attempts reached -> verification failed")
 
 
 def test_unknown():
@@ -52,26 +51,17 @@ def test_unknown():
         "verification_status": "UNKNOWN",
         "verification_attempts": 1,
     }
-
     result = route_after_verification(state)
-
-    print("TEST 4 — UNKNOWN")
-    print("Expected: verification_failed")
-    print("Actual:  ", result)
-    print()
+    assert result == "verification_failed", (
+        f"Expected verification_failed, got {result}"
+    )
+    print("PASS: Unknown verification -> verification failed")
 
 
 if __name__ == "__main__":
-    print("=" * 70)
-    print("VERIFICATION ROUTING TEST")
-    print("=" * 70)
-    print()
-
     test_pass()
     test_fail_first_attempt()
     test_fail_second_attempt()
     test_unknown()
 
-    print("=" * 70)
-    print("ROUTING TEST COMPLETE")
-    print("=" * 70)
+    print("\nALL 4 VERIFICATION ROUTING TESTS PASSED")

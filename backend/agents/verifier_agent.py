@@ -331,6 +331,17 @@ def extract_claims(proposed_answer: str) -> str:
         if not line:
             continue
 
+        # Ignore Markdown heading lines.
+        if re.match(r"^#{1,6}\s+", line):
+            continue
+
+        # Ignore standalone bold Markdown headings.
+        if line.startswith("**") and line.endswith("**") and ":" not in line:
+            continue
+
+        # Remove bold inline labels but preserve the statement after them.
+        line = re.sub(r"^\*\*[^*]+:\*\*\s*", "", line).strip()
+
         # Ignore heading-only lines.
         if line.endswith(":"):
             continue

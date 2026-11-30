@@ -384,22 +384,18 @@ def validate_citation_support(
                     "",
                 )
 
-                validation_prompt = f"""
-FACTUAL CLAIM:
-
+                validation_prompt = f"""CLAIM:
 {claim}
 
-CITED SOURCE ID:
-
+CITATION ID:
 {citation_id}
 
-CITED SOURCE TEXT:
-
+SOURCE:
 {source_text}
 
-Does this exact source directly support the factual claim?
+Does the source directly support the claim?
 
-Return only one label:
+Return exactly one label:
 SUPPORTED
 NOT_SUPPORTED
 UNCERTAIN

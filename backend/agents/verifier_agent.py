@@ -72,8 +72,12 @@ IMPORTANT VERIFICATION RULES:
     - If an important omission changes the meaning or safety of
       the answer, identify it.
 
-12. Keep each output array concise. Include at most five of the
-    most important entries in each array.
+12. CLASSIFICATION COMPLETENESS:
+    - Classify every claim submitted for verification.
+    - Never omit a claim because of output-length preferences.
+    - Copy each claim exactly as provided.
+    - Place every claim in exactly one of the two claim arrays.
+    - Do not impose a five-claim limit.
 
 13. If the evidence is insufficient for an important claim,
     mark the answer as FAIL rather than guessing.
@@ -222,17 +226,17 @@ def ask_ollama(
                 "supported_claims": {
     "type": "array",
     "items": {"type": "string"},
-    "maxItems": 5,
+    "maxItems": 50,
 },
 "unsupported_or_problematic_claims": {
     "type": "array",
     "items": {"type": "string"},
-    "maxItems": 5,
+    "maxItems": 50,
 },
 "missing_information": {
     "type": "array",
     "items": {"type": "string"},
-    "maxItems": 5,
+    "maxItems": 50,
 },
                 "recommended_action": {
                     "type": "string",
@@ -251,7 +255,8 @@ def ask_ollama(
         },
         "options": {
             "temperature": 0,
-            "num_predict": 1000,
+            "num_ctx": 12288,
+            "num_predict": 3000,
         },
     }
 
@@ -262,8 +267,9 @@ def ask_ollama(
         method="POST",
     )
 
-    with urllib.request.urlopen(request) as response:
-        result = json.loads(response.read().decode("utf-8"))
+    with urllib.request.urlopen(request, timeout=300) as response:
+        raw_response = response.read().decode("utf-8")
+        result = json.loads(raw_response)
 
     return result["response"]
 
@@ -330,6 +336,16 @@ def extract_claims(proposed_answer: str) -> str:
 
         if not line:
             continue
+
+        # Stop processing at Sources, References, or Disclaimer.
+        heading = re.sub(r"^#{1,6}\s*", "", line).strip()
+        heading = heading.strip("*").strip()
+        if re.match(
+            r"^(sources?|references?|disclaimer)\s*:?",
+            heading,
+            re.IGNORECASE,
+        ):
+            break
 
         # Ignore Markdown heading lines.
         if re.match(r"^#{1,6}\s+", line):
@@ -776,9 +792,9 @@ OMISSIONS:
         final_result = {
             "verdict": verdict,
             "confidence": confidence,
-            "supported_claims": supported[:5],
-            "unsupported_or_problematic_claims": unsupported[:5],
-            "missing_information": missing[:5],
+            "supported_claims": supported,
+            "unsupported_or_problematic_claims": unsupported,
+            "missing_information": missing,
             "recommended_action": action,
         }
 

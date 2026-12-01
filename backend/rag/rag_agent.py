@@ -687,38 +687,35 @@ STRICT CITATION REQUIREMENTS:
     )
 
     # --------------------------------------------------------
-    # Build source list
+    # Build source list from citations actually used
     # --------------------------------------------------------
 
     sources = []
 
-    for chunk in retrieved_chunks:
-
+    for chunk in citation_validation["cited_sources"]:
         sources.append(
             {
-                "document": chunk.get(
-                    "document"
-                ),
-                "page_start": chunk.get(
-                    "page_start"
-                ),
-                "page_end": chunk.get(
-                    "page_end"
-                ),
-                "section": chunk.get(
-                    "section"
-                ),
-                "source_year": chunk.get(
-                    "source_year"
-                ),
-                "score": chunk.get(
-                    "score"
-                ),
-                "chunk_id": chunk.get(
-                    "chunk_id"
-                ),
+                "document": chunk.get("document"),
+                "page_start": chunk.get("page_start"),
+                "page_end": chunk.get("page_end"),
+                "section": chunk.get("section"),
+                "source_year": chunk.get("source_year"),
+                "score": chunk.get("score"),
+                "chunk_id": chunk.get("chunk_id"),
             }
         )
+
+    # --------------------------------------------------------
+    # Determine overall citation-validation status
+    # --------------------------------------------------------
+
+    citation_validation_passed = (
+        bool(citation_validation.get("valid_ids"))
+        and not citation_validation.get("invalid_ids")
+        and bool(citation_support_validation.get("results"))
+        and not citation_support_validation.get("not_supported")
+        and not citation_support_validation.get("uncertain")
+    )
 
     # --------------------------------------------------------
     # Return structured RAG result
@@ -731,6 +728,7 @@ STRICT CITATION REQUIREMENTS:
         "retrieved_chunks": retrieved_chunks,
         "citation_validation": citation_validation,
         "citation_support_validation": citation_support_validation,
+        "citation_validation_passed": citation_validation_passed,
     }
 
 

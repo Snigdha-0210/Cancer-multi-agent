@@ -143,6 +143,45 @@ def verification_node(state: AgentState) -> AgentState:
         ).strip().upper()
 
         if verdict == "PASS":
+            faculty_evidence = state.get("faculty_evidence", "")
+            faculty_citations_passed = state.get(
+                "faculty_citation_validation_passed",
+                False,
+            )
+
+            # Reject PASS when faculty evidence was used
+            # but its citation validation failed.
+            if faculty_evidence.strip() and not faculty_citations_passed:
+                verification_data["verdict"] = "FAIL"
+                verification_data["confidence"] = "LOW"
+                verification_data["recommended_action"] = "REVISE"
+
+                unsupported = verification_data.get(
+                    "unsupported_or_problematic_claims",
+                    [],
+                )
+                if not isinstance(unsupported, list):
+                    unsupported = []
+
+                unsupported.append(
+                    "Faculty citation validation failed. "
+                    "The answer cannot be accepted until its citations "
+                    "are corrected and verified."
+                )
+
+                verification_data[
+                    "unsupported_or_problematic_claims"
+                ] = unsupported
+
+                state["verification"] = json.dumps(
+                    verification_data,
+                    indent=2,
+                )
+                state["verification_status"] = "FAIL"
+                state["verification_recommended_action"] = "REVISE"
+                state["verification_confidence"] = "LOW"
+                return state
+
             state["verification_status"] = "PASS"
             return state
 

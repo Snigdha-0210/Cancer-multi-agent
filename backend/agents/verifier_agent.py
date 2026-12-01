@@ -430,8 +430,8 @@ def verify_answer(
         confidences = []
         recommended_actions = []
 
-        # STEP 3: Verify claims in batches of three
-        batch_size = 3
+        # STEP 3: Verify claims individually
+        batch_size = 1
 
         for start in range(0, len(claims), batch_size):
 
@@ -497,8 +497,11 @@ Return the required JSON object only."""
                 raise ValueError("Invalid unsupported claims array.")
             print("\nRAW VERIFIER RESPONSE:")
             print(json.dumps(batch_result, indent=2))
-            # STEP 4: Match claims while ignoring citation markers.
-            # The original claims, including citations, are preserved.
+            # STEP 4: Match model classifications against the
+            # original claims in this batch.
+            # Unrelated model-generated claims are ignored.
+            # Every original claim must receive exactly one
+            # deterministic classification.
             def normalize_claim_for_matching(claim: str) -> str:
                 normalized = re.sub(
                     r"\[(?:FAC_\d+|\d+)\]",
@@ -512,27 +515,71 @@ Return the required JSON object only."""
                 )
                 return " ".join(normalized.split()).strip().rstrip(".,;:!?")
 
-            for claim in batch_result.get("supported_claims", []):
-                normalized_claim = normalize_claim_for_matching(claim)
-                for original_claim in batch:
-                    if (
-                        normalize_claim_for_matching(original_claim)
-                        == normalized_claim
-                        and original_claim not in supported
-                    ):
-                        supported.append(original_claim)
-
-            for claim in batch_result.get(
+            model_supported = batch_result.get("supported_claims", [])
+            model_unsupported = batch_result.get(
                 "unsupported_or_problematic_claims", []
+            )
+
+            if (
+                not isinstance(model_supported, list)
+                or not all(isinstance(item, str) for item in model_supported)
             ):
-                normalized_claim = normalize_claim_for_matching(claim)
-                for original_claim in batch:
-                    if (
-                        normalize_claim_for_matching(original_claim)
-                        == normalized_claim
-                        and original_claim not in unsupported
-                    ):
+                raise ValueError("Invalid supported_claims entries.")
+
+            if (
+                not isinstance(model_unsupported, list)
+                or not all(isinstance(item, str) for item in model_unsupported)
+            ):
+                raise ValueError("Invalid unsupported_claims entries.")
+
+            supported_normalized = {
+                normalize_claim_for_matching(item)
+                for item in model_supported
+            }
+            unsupported_normalized = {
+                normalize_claim_for_matching(item)
+                for item in model_unsupported
+            }
+
+            batch_supported_count = 0
+            batch_unsupported_count = 0
+
+            for original_claim in batch:
+                normalized_original = normalize_claim_for_matching(
+                    original_claim
+                )
+                model_says_supported = (
+                    normalized_original in supported_normalized
+                )
+                model_says_unsupported = (
+                    normalized_original in unsupported_normalized
+                )
+
+                # Accept only an unambiguous SUPPORTED classification.
+                # Unsupported, conflicting, or omitted claims fail closed.
+                if model_says_supported and not model_says_unsupported:
+                    if original_claim not in supported:
+                        supported.append(original_claim)
+                    batch_supported_count += 1
+                else:
+                    if original_claim not in unsupported:
                         unsupported.append(original_claim)
+                    batch_unsupported_count += 1
+
+            print(
+                f"\nBATCH ACCOUNTING: "
+                f"{batch_supported_count} supported, "
+                f"{batch_unsupported_count} unsupported/unverified, "
+                f"{len(batch)} total claims."
+            )
+
+            if (
+                batch_supported_count + batch_unsupported_count
+                != len(batch)
+            ):
+                raise ValueError(
+                    "Batch claim accounting failed."
+                )
 
             batch_missing = batch_result.get("missing_information", [])
 

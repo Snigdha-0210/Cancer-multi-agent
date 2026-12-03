@@ -52,6 +52,8 @@ $RECYCLE.BIN/
 # Temporary files & logs
 *.bak
 *.backup
+*.backup_*
 *_backup.py
+*_backup*.py
 *.log
 battery-report.html

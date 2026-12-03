@@ -50,6 +50,7 @@ APP_MODE=mock  # Set to 'live' for OpenAI & Qdrant execution, 'mock' for local U
 - [`backend/rag/`](file:///c:/Users/misty/OneDrive/Documents/cancer-multi-agent/backend/rag): High-precision RAG pipeline (`extract_sources.py`, `pdf_audit.py`, `build_document_map.py`, `knowledge_units.py`, `chunk_inspector.py`, `qdrant_store.py`).
 - [`frontend/`](file:///c:/Users/misty/OneDrive/Documents/cancer-multi-agent/frontend): Modern React 19 + Vite user interface with real-time agent trace activity visualizer.
 - [`docs/`](file:///c:/Users/misty/OneDrive/Documents/cancer-multi-agent/docs): Architectural blueprints, ADRs, prompts, and evaluation criteria.
+- [`tests/`](file:///c:/Users/misty/OneDrive/Documents/cancer-multi-agent/tests) & root `test_*.py`: Embedding, retrieval, citation-gate, batch-accounting, and Ollama Qwen3/Llama3.2 verification suites.
 - [`data/`](file:///c:/Users/misty/OneDrive/Documents/cancer-multi-agent/data): 103 PDF source documents, document maps, and Qdrant vector database.
 
 ---

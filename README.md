@@ -263,10 +263,10 @@ Each agent possesses an isolated domain boundary, structured Pydantic input/outp
 | :--- | :--- | :--- | :--- |
 | **🧭 Router & Triage Agent** | `backend/agents/router_agent.py`<br>`backend/graph/router_node.py` | Performs deterministic keyword safety screening followed by local LLM intent classification (`llama3.2:3b`); outputs a typed `RouterDecision` configuring the graph path. | Regex rules + Structured LLM Classifier |
 | **🚨 Emergency & Safety Agent** | `backend/agents/emergency_agent.py`<br>`backend/safety/emergency_rules.py` | Detects self-harm keywords, severe depression, and acute medical red flags; returns deterministic safe responses with 988 lifeline and ER instructions. Zero external API calls, 100% offline-safe. | Deterministic Regex + Safe De-escalation Protocol |
-| **📚 Faculty RAG Agent** | `backend/rag/rag_agent.py`<br>`backend/graph/rag_node.py` | Queries local persistent vector database / semantic retriever, extracts knowledge units with page/chapter/section tracking, and flags source publication dates using `llama3.2:3b`. | Local Vector Index (`cancer_faculty_knowledge`) |
-| **🌐 External Research Agent** | `backend/agents/research_agent.py`<br>`backend/tools/web_search.py`<br>`backend/graph/research_node.py` | Free DuckDuckGo multi-domain search (`site:fda.gov`, `site:cancer.gov`, `site:nih.gov`), deduplication, conservative currentness rules (Rules 15 & 16), and deterministic recency safeguard (`CURRENT` ➔ `POSSIBLY_CURRENT`) via `llama3.2:3b`. | DuckDuckGo DDGS + FDA/NCI/NIH/CDC Databases |
+| **📚 Faculty RAG Agent** | `backend/rag/rag_agent.py`<br>`backend/graph/rag_node.py` | Queries local NumPy/Transformers semantic retriever (`SemanticRetriever`), assigns `[FAC_n]` citation IDs, validates inline citations (`validate_faculty_citations`) and claim support (`validate_citation_support`), and outputs `citation_validation_passed` via `llama3.2:3b`. | Local Knowledge Index (31,498 Units) |
+| **🌐 External Research Agent** | `backend/agents/research_agent.py`<br>`backend/tools/web_search.py`<br>`backend/graph/research_node.py` | Free DuckDuckGo search (`ddgs`) + raw HTML retrieval (`requests`), HTML/JSON-LD/editorial date extraction, 3-tier evidence status labeling (`READABLE WEBPAGE`, `METADATA ONLY`, `SEARCH SNIPPET ONLY`), `SRC_Axx` citation validation, and conservative currentness guard via `llama3.2:3b`. | DuckDuckGo DDGS + FDA/NCI/NIH/CDC Databases |
 | **⚖️ Synthesis Agent** | `backend/agents/synthesis_agent.py`<br>`backend/graph/synthesis_node.py` | Integrates multi-source evidence into compassionate, medically coherent answers via local `llama3.2:3b`; explicitly contrasts historical standards with modern therapies. | Provided Evidence Payloads Only |
-| **🔍 Verification Agent** | `backend/agents/verifier_agent.py`<br>`backend/graph/verification_node.py` | Fact-checks claims against raw retrieved chunks via local `llama3.2:3b`; uses a 5-tier resilient parser (JSON, explicit verdict, status, long-form patterns, fallback). | Raw Retrieved Context Chunks |
+| **🔍 Verification Agent** | `backend/agents/verifier_agent.py`<br>`backend/graph/verification_node.py` | Extracts claims (`extract_claims`), verifies claims individually (`batch_size=1`, `num_ctx=12288`, `num_predict=3000`) with deterministic batch accounting, missing-info relevance filtering (`STEP 4B`), invalid-citation checks, and the deterministic `faculty_citation_validation_passed` safety gate. | Raw Retrieved Chunks & Citation Reports |
 | **📋 Final Response Builder** | `backend/graph/final_node.py` | Assembles final response payload, bypasses verification for emergency responses (`NOT_APPLICABLE`), deduplicates citations, and formats agent trace logs. | Global `AgentState` |
 
 ---
@@ -568,6 +568,7 @@ cancer-multi-agent/
 │   │   ├── rag_node_test_offline.py        # Offline RAG node test
 │   │   ├── research_node_test_offline.py   # Offline research node test
 │   │   ├── verification_retry_test_offline.py # Verification retry loop test
+│   │   ├── workflow_routing_test.py           # Verification conditional routing test suite
 │   │   └── workflow_final_test_offline.py     # End-to-end StateGraph test
 │   │
 │   ├── safety/                         # Safety rules & deterministic engines
@@ -625,7 +626,15 @@ cancer-multi-agent/
 │
 ├── .env.example                        # Template environment configuration
 ├── .gitignore                          # Git ignore definitions
-└── README.md                           # Master repository documentation
+├── README.md                           # Master repository documentation
+├── test_batch_accounting.py            # Deterministic verifier batch-accounting unit tests
+├── test_citation_gate.py               # Verification node faculty citation safety gate test
+├── test_citation_normalization.py      # Verifier citation-marker normalization test
+├── test_positive_verification.py       # FDA 2026 positive claim verification test
+├── test_qwen_melanoma.py               # Qwen3:8b melanoma risk-factor verification test
+├── test_qwen_real_rag.py               # Qwen3:8b verification against 10 real RAG chunks
+├── test_qwen_verification.py           # Qwen3:8b positive & negative FDA claim tests
+└── test_rag_citation_handoff.py        # RAG node citation-validation state handoff test
 ```
 
 ---
@@ -715,8 +724,21 @@ python -m backend.tools.web_search
 # Test deterministic offline emergency guardrail:
 python -m backend.graph.emergency_node_test_offline
 
-# Test verification retry loop:
+# Test verification retry loop & routing rules:
 python -m backend.graph.verification_retry_test_offline
+python -m backend.graph.workflow_routing_test
+
+# Test deterministic verifier accounting, citation normalization, and safety gate:
+python test_batch_accounting.py
+python test_citation_normalization.py
+python test_citation_gate.py
+python test_rag_citation_handoff.py
+
+# Test live Ollama verification (llama3.2:3b & qwen3:8b against real RAG chunks):
+python test_positive_verification.py
+python test_qwen_melanoma.py
+python test_qwen_verification.py
+python -u test_qwen_real_rag.py
 
 # Run full live LangGraph workflow test:
 python -m backend.graph.workflow_invoke_test

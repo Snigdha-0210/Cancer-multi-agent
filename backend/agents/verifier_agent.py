@@ -583,6 +583,13 @@ Important:
                         "Classifier returned an invalid JSON object."
                     )
 
+                # Reject missing or unexpected classifier fields.
+                expected_fields = {"classification", "reason"}
+                if set(classification_result.keys()) != expected_fields:
+                    raise ValueError(
+                        "Classifier returned missing or unexpected fields."
+                    )
+
                 classification = classification_result.get(
                     "classification"
                 )

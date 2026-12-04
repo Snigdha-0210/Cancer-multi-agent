@@ -53,6 +53,7 @@ $RECYCLE.BIN/
 *.bak
 *.backup
 *.backup_*
+*.pre_*_backup
 *_backup.py
 *_backup*.py
 *.log

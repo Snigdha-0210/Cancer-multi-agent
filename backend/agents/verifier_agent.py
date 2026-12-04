@@ -294,6 +294,14 @@ def extract_claims(proposed_answer: str) -> str:
     for raw_line in raw_lines:
         line = raw_line.strip()
 
+        # Keep Markdown headings separate from factual paragraphs.
+        if re.match(r"^#{1,6}\s+", line):
+            if current:
+                lines.append(" ".join(current))
+                current = []
+            lines.append(line)
+            continue
+
         # Blank line means the current paragraph has ended.
         if not line:
             if current:
@@ -301,9 +309,12 @@ def extract_claims(proposed_answer: str) -> str:
                 current = []
             continue
 
-        # Detect a new bullet or numbered list item.
+        # Detect a new bullet, numbered item, or Markdown heading.
         is_bullet = bool(
-            re.match(r"^[-*•]\s+|^\d+[.)]\s+", line)
+            re.match(
+                r"^(?:[-*•]\s+|\d+[.)]\s+|#{1,6}\s+)",
+                line,
+            )
         )
 
         # Start a new claim when another bullet begins.
@@ -347,8 +358,10 @@ def extract_claims(proposed_answer: str) -> str:
         ):
             break
 
-        # Ignore Markdown heading lines.
-        if re.match(r"^#{1,6}\s+", line):
+        # Remove Markdown heading markers but preserve any factual
+        # statement appearing on the same line or after the heading.
+        line = re.sub(r"^#{1,6}\s+", "", line).strip()
+        if not line:
             continue
 
         # Ignore standalone bold Markdown headings.
@@ -414,6 +427,20 @@ def extract_claims(proposed_answer: str) -> str:
     return json.dumps({"claims": claims}, ensure_ascii=False)
 
 
+def normalize_claim_for_matching(claim: str) -> str:
+    normalized = re.sub(
+        r"\[(?:FAC_\d+|\d+)\]",
+        "",
+        claim,
+    )
+    normalized = re.sub(
+        r"\s+([.,;:!?])",
+        r"\1",
+        normalized,
+    )
+    return " ".join(normalized.split()).strip().rstrip(".,;:!?")
+
+
 def verify_answer(
     question: str,
     proposed_answer: str,
@@ -457,13 +484,71 @@ def verify_answer(
             print(f"VERIFYING CLAIMS {start + 1} TO {start + len(batch)}")
             print("-" * 60)
 
-            user_prompt = f"""USER QUESTION:
+            classifier_system_prompt = """
+You are a strict evidence-based medical claim verifier.
+
+Evaluate only the supplied claim against the supplied evidence.
+Do not use outside medical knowledge.
+
+SUPPORTED:
+The evidence directly supports the meaning of the claim, including
+relevant patient population, stage, prior treatment and limitations.
+
+UNSUPPORTED:
+The evidence contradicts the claim, or the claim generalizes beyond
+the population or conditions established by the evidence.
+
+UNCERTAIN:
+The supplied evidence does not establish whether the claim is true.
+Do not treat missing evidence as proof that a claim is false.
+
+Pay particular attention to:
+- Patient eligibility and disease stage.
+- Age and prior-treatment restrictions.
+- Treatment combinations and conditions of approval.
+- Accelerated-approval limitations.
+- Publication dates when currentness matters.
+
+Do not invent facts or rewrite the claim.
+Return only the requested JSON.
+"""
+
+            classification_schema = {
+                "type": "object",
+                "properties": {
+                    "classification": {
+                        "type": "string",
+                        "enum": [
+                            "SUPPORTED",
+                            "UNSUPPORTED",
+                            "UNCERTAIN",
+                        ],
+                    },
+                    "reason": {
+                        "type": "string",
+                    },
+                },
+                "required": [
+                    "classification",
+                    "reason",
+                ],
+                "additionalProperties": False,
+            }
+
+            batch_supported_count = 0
+            batch_unsupported_count = 0
+
+            # STEP 3A: Classify each original claim individually.
+            for original_claim in batch:
+
+                user_prompt = f"""
+USER QUESTION:
 {question}
 
-CLAIMS TO VERIFY:
-{json.dumps(batch, ensure_ascii=False)}
+ORIGINAL CLAIM:
+{original_claim}
 
-EVIDENCE:
+SUPPLIED EVIDENCE:
 {evidence}
 
 CITATION SUPPORT VALIDATION:
@@ -472,118 +557,86 @@ CITATION SUPPORT VALIDATION:
 CITATION ID VALIDATION:
 {json.dumps(citation_validation or {}, ensure_ascii=False)}
 
-STRICT INSTRUCTIONS:
-1. Evaluate every claim separately.
-2. Copy each claim EXACTLY as written.
-3. Put supported claims in supported_claims.
-4. Put unsupported or contradicted claims in unsupported_or_problematic_claims.
-5. Do not create, rewrite, shorten, or introduce claims.
-6. Do not copy unrelated facts from the evidence.
-7. Do not use outside medical knowledge.
-8. Set missing_information to [] unless essential information is missing.
-9. Every submitted claim must appear in exactly one claim array.
-10. Consider the citation-support validation report when
-    evaluating claims and their citations.
-11. A NOT_SUPPORTED result means the cited passage does not
-    support that claim. Treat it as a citation problem, but
-    do not automatically conclude that the medical claim itself
-    is false if other evidence supports it.
-12. An UNCERTAIN result means the citation could not be
-    confidently evaluated. Do not automatically classify
-    the claim as false.
+Classify the ORIGINAL CLAIM using only the supplied evidence.
 
-Return the required JSON object only."""
+Important:
+- Judge the meaning of the original claim, not wording similarity.
+- Do not copy a sentence from the evidence instead of classifying
+  the original claim.
+- A claim that generalizes beyond a restricted treatment population
+  is UNSUPPORTED.
+- If evidence does not address a claim, classify it as UNCERTAIN.
+- A citation-support problem does not by itself prove that the
+  underlying medical claim is false.
+"""
 
-            result = ask_ollama(
-                system_prompt=SYSTEM_PROMPT,
-                user_prompt=user_prompt,
-            )
-
-            batch_result = json.loads(result)
-            # Ensure the model returned the expected JSON structure.
-            if not isinstance(batch_result, dict):
-                raise ValueError("Verifier returned an invalid JSON object.")
-
-            if not isinstance(batch_result.get("supported_claims"), list):
-                raise ValueError("Invalid supported_claims array.")
-
-            if not isinstance(
-                batch_result.get("unsupported_or_problematic_claims"), list
-            ):
-                raise ValueError("Invalid unsupported claims array.")
-            print("\nRAW VERIFIER RESPONSE:")
-            print(json.dumps(batch_result, indent=2))
-            # STEP 4: Match model classifications against the
-            # original claims in this batch.
-            # Unrelated model-generated claims are ignored.
-            # Every original claim must receive exactly one
-            # deterministic classification.
-            def normalize_claim_for_matching(claim: str) -> str:
-                normalized = re.sub(
-                    r"\[(?:FAC_\d+|\d+)\]",
-                    "",
-                    claim,
-                )
-                normalized = re.sub(
-                    r"\s+([.,;:!?])",
-                    r"\1",
-                    normalized,
-                )
-                return " ".join(normalized.split()).strip().rstrip(".,;:!?")
-
-            model_supported = batch_result.get("supported_claims", [])
-            model_unsupported = batch_result.get(
-                "unsupported_or_problematic_claims", []
-            )
-
-            if (
-                not isinstance(model_supported, list)
-                or not all(isinstance(item, str) for item in model_supported)
-            ):
-                raise ValueError("Invalid supported_claims entries.")
-
-            if (
-                not isinstance(model_unsupported, list)
-                or not all(isinstance(item, str) for item in model_unsupported)
-            ):
-                raise ValueError("Invalid unsupported_claims entries.")
-
-            supported_normalized = {
-                normalize_claim_for_matching(item)
-                for item in model_supported
-            }
-            unsupported_normalized = {
-                normalize_claim_for_matching(item)
-                for item in model_unsupported
-            }
-
-            batch_supported_count = 0
-            batch_unsupported_count = 0
-
-            for original_claim in batch:
-                normalized_original = normalize_claim_for_matching(
-                    original_claim
-                )
-                model_says_supported = (
-                    normalized_original in supported_normalized
-                )
-                model_says_unsupported = (
-                    normalized_original in unsupported_normalized
+                result = ask_ollama(
+                    system_prompt=classifier_system_prompt,
+                    user_prompt=user_prompt,
+                    output_schema=classification_schema,
                 )
 
-                # Accept only an unambiguous SUPPORTED classification.
-                # Unsupported, conflicting, or omitted claims fail closed.
-                if model_says_supported and not model_says_unsupported:
+                classification_result = json.loads(result)
+
+                if not isinstance(classification_result, dict):
+                    raise ValueError(
+                        "Classifier returned an invalid JSON object."
+                    )
+
+                classification = classification_result.get(
+                    "classification"
+                )
+                reason = classification_result.get("reason")
+
+                if classification not in (
+                    "SUPPORTED",
+                    "UNSUPPORTED",
+                    "UNCERTAIN",
+                ):
+                    raise ValueError(
+                        "Invalid claim classification."
+                    )
+
+                if not isinstance(reason, str) or not reason.strip():
+                    raise ValueError(
+                        "Classifier returned an invalid reason."
+                    )
+
+                print("\\nCLAIM CLASSIFICATION:")
+                print("Claim:", original_claim)
+                print("Classification:", classification)
+                print("Reason:", reason)
+
+                if classification == "SUPPORTED":
                     if original_claim not in supported:
                         supported.append(original_claim)
                     batch_supported_count += 1
+
                 else:
                     if original_claim not in unsupported:
                         unsupported.append(original_claim)
                     batch_unsupported_count += 1
 
+                # Confidence is deliberately conservative because
+                # the new classifier does not return a confidence score.
+                confidences.append(
+                    "MEDIUM"
+                    if classification == "SUPPORTED"
+                    else "LOW"
+                )
+
+                recommended_actions.append(
+                    "PASS"
+                    if classification == "SUPPORTED"
+                    else (
+                        "RESEARCH"
+                        if classification == "UNCERTAIN"
+                        else "REVISE"
+                    )
+                )
+
             print(
-                f"\nBATCH ACCOUNTING: "
+                f"\\nBATCH ACCOUNTING: "
                 f"{batch_supported_count} supported, "
                 f"{batch_unsupported_count} unsupported/unverified, "
                 f"{len(batch)} total claims."
@@ -597,22 +650,83 @@ Return the required JSON object only."""
                     "Batch claim accounting failed."
                 )
 
-            batch_missing = batch_result.get("missing_information", [])
+        # STEP 3B: Independently identify essential omissions.
+        missing_system_prompt = """
+You are checking whether an answer omits information essential
+to answering the user's actual question safely and accurately.
 
-            if (
-                not isinstance(batch_missing, list)
-                or not all(isinstance(item, str) for item in batch_missing)
-            ):
-                raise ValueError("Invalid missing_information array.")
+Use only the supplied question, answer and evidence.
 
-            reported_missing.extend(batch_missing)
+List only omissions that materially affect correctness, meaning,
+patient eligibility or safety.
 
-            confidences.append(
-                batch_result.get("confidence", "LOW")
+Do not demand every detail from the evidence.
+Do not invent omissions.
+If no essential information is missing, return an empty array.
+
+Return only the requested JSON.
+"""
+
+        missing_schema = {
+            "type": "object",
+            "properties": {
+                "missing_information": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                    },
+                    "maxItems": 5,
+                },
+            },
+            "required": [
+                "missing_information",
+            ],
+            "additionalProperties": False,
+        }
+
+        missing_prompt = f"""
+USER QUESTION:
+{question}
+
+PROPOSED ANSWER:
+{proposed_answer}
+
+SUPPLIED EVIDENCE:
+{evidence}
+
+Identify only essential omissions that prevent the answer
+from correctly or safely addressing the question.
+"""
+
+        missing_response = ask_ollama(
+            system_prompt=missing_system_prompt,
+            user_prompt=missing_prompt,
+            output_schema=missing_schema,
+        )
+
+        missing_data = json.loads(missing_response)
+
+        if not isinstance(missing_data, dict):
+            raise ValueError(
+                "Missing-information check returned invalid JSON."
             )
-            recommended_actions.append(
-                batch_result.get("recommended_action", "RESEARCH")
+
+        batch_missing = missing_data.get(
+            "missing_information"
+        )
+
+        if (
+            not isinstance(batch_missing, list)
+            or not all(
+                isinstance(item, str)
+                for item in batch_missing
             )
+        ):
+            raise ValueError(
+                "Invalid missing_information array."
+            )
+
+        reported_missing.extend(batch_missing)
 
         # STEP 4B: Check whether reported omissions are essential.
         # Uncertain or malformed checks retain omissions and fail closed.
@@ -745,14 +859,19 @@ OMISSIONS:
             unsupported.extend(unevaluated)
 
         # STEP 6: Deterministic final decision
-        invalid_citations = (
-            citation_validation.get("invalid_ids", [])
-            if isinstance(citation_validation, dict)
-            else []
-        )
+        invalid_citations = []
 
-        if not isinstance(invalid_citations, list):
-            invalid_citations = []
+        if citation_validation is not None:
+            if not isinstance(citation_validation, dict):
+                raise ValueError(
+                    "Invalid citation validation structure."
+                )
+
+            invalid_citations = citation_validation.get("invalid_ids")
+            if not isinstance(invalid_citations, list):
+                raise ValueError(
+                    "Invalid citation validation IDs."
+                )
 
         if unsupported or missing or invalid_citations:
             verdict = "FAIL"

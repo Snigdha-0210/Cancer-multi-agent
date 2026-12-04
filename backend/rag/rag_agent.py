@@ -243,10 +243,25 @@ def validate_faculty_citations(
         for index in range(1, len(retrieved_chunks) + 1)
     }
 
-    # Find all citation-like references in the answer.
+    # Exclude the Sources/References section.
+    # Only citations appearing in the actual answer body count.
+    answer_body = re.split(
+        r"(?im)^\s*(?:\*\*)?(?:sources|references)\s*:(?:\*\*)?\s*$",
+        answer,
+        maxsplit=1,
+    )[0]
+
+    # Detect citations placed on standalone Source: lines.
+    # These are not valid inline citations.
+    misplaced_source_ids = re.findall(
+        r"(?im)^\s*\(?\s*source\s*:\s*(\[(?:FAC_\d+|\d+)\])\s*\)?\s*$",
+        answer_body,
+    )
+
+    # Find citation-like references in the answer body only.
     found_ids = re.findall(
         r"\[(?:FAC_\d+|\d+)\]",
-        answer,
+        answer_body,
     )
 
     # Remove duplicates while preserving their order.
@@ -262,7 +277,10 @@ def validate_faculty_citations(
     valid_citations = [
         cid
         for cid in cited_ids
-        if cid in valid_ids
+        if (
+            cid in valid_ids
+            and f"[{cid}]" not in misplaced_source_ids
+        )
     ]
 
     invalid_citations = [
@@ -270,6 +288,13 @@ def validate_faculty_citations(
         for cid in cited_ids
         if cid not in valid_ids
     ]
+
+    # A citation on a standalone Source: line is misplaced.
+    # Reject it even if its FAC ID exists.
+    invalid_citations.extend(
+        citation.strip("[]")
+        for citation in misplaced_source_ids
+    )
 
     # Build the list of sources actually cited in the answer.
     cited_sources = []
@@ -300,6 +325,7 @@ def validate_citation_support(
     """
 
     results = []
+    uncited_claims = []
 
     # Build the citation ID-to-source mapping.
     source_map = {
@@ -310,12 +336,22 @@ def validate_citation_support(
         )
     }
 
-    # Ignore the Sources section because it contains
-    # citation references, not factual answer claims.
-    answer_body = answer.split(
-        "Sources:",
-        1,
+    # Ignore Sources/References sections because they contain
+    # reference entries, not factual answer claims.
+    answer_body = re.split(
+        r"(?im)^\s*(?:\*\*)?(?:sources|references)\s*:(?:\*\*)?\s*$",
+        answer,
+        maxsplit=1,
     )[0]
+
+    # Remove standalone Source: citation labels.
+    # They are not factual claims and must not be
+    # merged into the preceding sentence.
+    answer_body = re.sub(
+        r"(?im)^\s*\(?\s*source\s*:\s*\[(?:FAC_\d+|\d+)\]\s*\)?\s*$",
+        "",
+        answer_body,
+    )
 
     # Join wrapped lines while preserving separate bullet items.
     answer_body = re.sub(
@@ -329,6 +365,11 @@ def validate_citation_support(
 
         line = line.strip()
 
+        if not line:
+            continue
+
+        # Remove Markdown heading markers but preserve any claim on the same line.
+        line = re.sub(r"^#{1,6}\s+", "", line).strip()
         if not line:
             continue
 
@@ -353,6 +394,7 @@ def validate_citation_support(
             )
 
             if not citation_ids:
+                uncited_claims.append(sentence.strip())
                 continue
 
             # Remove citation markers to obtain the claim.
@@ -450,6 +492,7 @@ UNCERTAIN
 
     return {
         "results": results,
+        "uncited_claims": uncited_claims,
 
         "supported": [
             item
@@ -555,6 +598,14 @@ def answer_with_rag(
     # Build model input
     # --------------------------------------------------------
 
+    allowed_citation_ids = [
+        f"[FAC_{index}]"
+        for index in range(1, len(retrieved_chunks) + 1)
+    ]
+    allowed_citation_text = ", ".join(
+        allowed_citation_ids
+    )
+
     user_prompt = f"""
 USER QUESTION:
 
@@ -567,6 +618,14 @@ RETRIEVED FACULTY EVIDENCE:
 
 
 STRICT CITATION REQUIREMENTS:
+
+AVAILABLE CITATION IDs FOR THIS QUESTION:
+
+{allowed_citation_text}
+
+You MUST use only the exact IDs listed above.
+Do not use numeric-only citations such as [1], [2], or [3].
+Do not create citation IDs that are not listed above.
 
 1. Every factual statement in your answer MUST have
    an inline citation.
@@ -715,6 +774,7 @@ STRICT CITATION REQUIREMENTS:
         and bool(citation_support_validation.get("results"))
         and not citation_support_validation.get("not_supported")
         and not citation_support_validation.get("uncertain")
+        and not citation_support_validation.get("uncited_claims")
     )
 
     # --------------------------------------------------------

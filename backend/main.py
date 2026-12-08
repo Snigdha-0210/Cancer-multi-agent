@@ -2,6 +2,7 @@ import threading
 import uuid
 
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from backend.dev_config import is_mock_mode
@@ -17,6 +18,13 @@ app = FastAPI(
         "safety guardrails, and fail-closed conservative verification."
     ),
     version="0.4.0",
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["*"],
 )
 
 _JOBS: dict[str, dict] = {}

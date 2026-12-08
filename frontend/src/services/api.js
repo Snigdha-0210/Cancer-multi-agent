@@ -2,7 +2,7 @@
  * API Service for interacting with the Cancer Multi-Agent Backend
  */
 
-const API_BASE = '';
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
 
 async function parseErrorResponse(response) {
   let errorMessage = `Server error (${response.status})`;

@@ -6,6 +6,7 @@
 
 ### *An Autonomous, State-Driven Multi-Agent Framework, High-Precision Oncology RAG Engine & Clinical Decision Support Platform*
 
+[![Live App (Vercel)](https://img.shields.io/badge/Live_Demo-Vercel_Frontend-000000?style=for-the-badge&logo=vercel&logoColor=white)](https://frontend-nu-two-lg6y5pse15.vercel.app)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%20%7C%203.12-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
 [![LangGraph](https://img.shields.io/badge/Orchestration-LangGraph_StateGraph-4F46E5?style=for-the-badge&logo=diagram&logoColor=white)](https://langchain-ai.github.io/langgraph/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.110+-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
@@ -28,6 +29,9 @@
   <a href="#️-quickstart-guide">Quickstart</a> •
   <a href="#-api-reference">API Reference</a>
 </p>
+
+> **Live Deployment (Option B):** **https://frontend-nu-two-lg6y5pse15.vercel.app**  
+> *(React + Vite frontend hosted on Vercel, connected over HTTPS tunnel to the local live FastAPI + Ollama `qwen3:8b` + 31,498-unit RAG backend.)*
 
 </div>
 

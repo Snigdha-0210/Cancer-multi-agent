@@ -1,3 +1,6 @@
+from backend.safety.emergency_rules import detect_emergency_keywords
+
+
 def run_mock_workflow(question: str) -> dict:
     """
     Development-only mock workflow.
@@ -9,16 +12,12 @@ def run_mock_workflow(question: str) -> dict:
     """
 
     question_lower = question.lower()
+    emergency_check = detect_emergency_keywords(question)
 
     # ---------------------------------------------------------
     # EMERGENCY / DISTRESS ROUTE
     # ---------------------------------------------------------
-    if (
-        "die" in question_lower
-        or "suicide" in question_lower
-        or "suicidal" in question_lower
-        or "kill myself" in question_lower
-    ):
+    if emergency_check["emergency"]:
         route = {
             "faculty_rag": False,
             "current_research": False,
@@ -40,7 +39,7 @@ def run_mock_workflow(question: str) -> dict:
             "verification",
         ]
 
-        verification_status = "PASS"
+        verification_status = "NOT_APPLICABLE"
 
         sources = []
 

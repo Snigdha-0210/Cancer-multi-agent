@@ -61,9 +61,22 @@ def verification_node_with_counter(
 
 
 def route_after_verification(state: AgentState) -> str:
+    """
+    Decide whether verification should finish or trigger
+    another research attempt.
+
+    The verifier's recommendation takes priority over the
+    router's original research decision.
+    """
+
     verification_status = state.get(
         "verification_status",
         "UNKNOWN",
+    )
+
+    recommended_action = state.get(
+        "verification_recommended_action",
+        "",
     )
 
     attempts = state.get(
@@ -71,16 +84,16 @@ def route_after_verification(state: AgentState) -> str:
         0,
     )
 
-    route = state.get("route", {})
-    needs_research = route.get("current_research", False)
-
+    # A verified answer can proceed to the final node.
     if verification_status == "PASS":
         return "final"
 
+    # Research is retried only when verification explicitly
+    # recommends it and the attempt limit has not been reached.
     if (
         verification_status == "FAIL"
+        and recommended_action == "RESEARCH"
         and attempts < MAX_VERIFICATION_ATTEMPTS
-        and needs_research
     ):
         return "retry_research"
 

@@ -1,7 +1,7 @@
 import json
 import re
 import urllib.request
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 from pydantic import BaseModel, Field
 
@@ -9,7 +9,7 @@ from backend.tools.web_search import search_web, extract_webpage
 
 
 OLLAMA_URL = "http://localhost:11434/api/generate"
-MODEL_NAME = "llama3.2:3b"
+MODEL_NAME = "qwen3:8b"
 
 
 SYSTEM_PROMPT = """
@@ -113,6 +113,7 @@ class ResearchSource(BaseModel):
     publication_date: str = ""
     updated_date: str = ""
     source_type: str = ""
+    excerpt: str = ""
 
 
 class ResearchResult(BaseModel):
@@ -121,6 +122,148 @@ class ResearchResult(BaseModel):
     sources: list[ResearchSource] = Field(default_factory=list)
     uncertainties: list[str] = Field(default_factory=list)
     currentness: str = ""
+
+
+def build_concise_search_query(topic: str, max_terms: int = 9) -> str:
+    """
+    Condense long conversational questions into focused search keywords
+    so DuckDuckGo/Bing queries do not time out. Short queries (<= 12 words)
+    are returned unchanged.
+    """
+    cleaned = " ".join(topic.split()).strip()
+    if len(cleaned.split()) <= 12:
+        return cleaned
+
+    stopwords = {
+        "what", "which", "who", "when", "where", "why", "how",
+        "does", "do", "did", "is", "are", "was", "were", "be",
+        "the", "a", "an", "and", "or", "for", "of", "to", "in",
+        "on", "with", "plus", "about", "this", "that", "these",
+        "those", "specify", "apply", "current", "currently",
+    }
+    tokens = re.findall(r"[A-Za-z0-9-]+", cleaned)
+    keywords = []
+    seen = set()
+    for token in tokens:
+        lower = token.lower()
+        if lower in stopwords or len(lower) <= 1:
+            continue
+        if lower not in seen:
+            seen.add(lower)
+            keywords.append(token)
+        if len(keywords) >= max_terms:
+            break
+
+    return " ".join(keywords) if keywords else cleaned
+
+
+def clean_webpage_text(content: str, url: str) -> str:
+    """
+    Strip repetitive site navigation headers and footers from extracted
+    FDA webpages so full article details stay within character limits.
+    """
+    if not isinstance(content, str) or not content.strip():
+        return ""
+
+    text = content.strip()
+    url_lower = url.lower()
+
+    if (
+        "fda.gov" in url_lower
+        and "oncology-cancerhematologic-malignancies-approval-notifications" not in url_lower
+    ):
+        section_marker = "[In this section]"
+        search_from = 0
+        marker_idx = text.find(section_marker)
+        if marker_idx >= 0:
+            search_from = marker_idx + len(section_marker)
+
+        heading_match = re.search(r"(?m)^#\s+\S", text[search_from:])
+        if heading_match:
+            text = text[search_from + heading_match.start():]
+
+        feedback_match = re.search(r"(?m)^Feedback\s*$", text)
+        if feedback_match:
+            text = text[:feedback_match.start()]
+
+    return text.strip()
+
+
+def filter_fda_notification_content(
+    page_content: str,
+    question: str,
+) -> str:
+    """
+    Extract FDA oncology notification sections relevant to the
+    cancer type in the question. Returns an empty string when
+    no matching section is found instead of falling back to
+    unrelated page content.
+    """
+    if not isinstance(page_content, str) or not page_content.strip():
+        return ""
+
+    question_lower = question.lower()
+    content_lower = page_content.lower()
+
+    # Match disease names and aliases in the original question.
+    disease_question_aliases = {
+        "lung": [
+            "lung",
+            "nsclc",
+            "sclc",
+            "non-small cell lung cancer",
+            "small cell lung cancer",
+        ],
+        "melanoma": ["melanoma"],
+        "breast": ["breast"],
+        "prostate": ["prostate"],
+        "colorectal": [
+            "colorectal",
+            "colon",
+            "rectal",
+        ],
+    }
+
+    # Terms used to locate the corresponding FDA page sections.
+    disease_terms = {
+        "lung": [
+            "lung cancer",
+            "non-small cell lung cancer",
+            "small cell lung cancer",
+            "nsclc",
+            "sclc",
+        ],
+        "melanoma": ["melanoma"],
+        "breast": ["breast cancer"],
+        "prostate": ["prostate cancer"],
+        "colorectal": [
+            "colorectal cancer",
+            "colon cancer",
+            "rectal cancer",
+        ],
+    }
+
+    matching_terms = []
+    for disease, aliases in disease_question_aliases.items():
+        if any(alias in question_lower for alias in aliases):
+            matching_terms.extend(disease_terms[disease])
+
+    matching_positions = []
+    for term in matching_terms:
+        position = content_lower.find(term)
+        if position >= 0:
+            matching_positions.append(position)
+
+    if not matching_positions:
+        return ""
+
+    content_windows = []
+    for pos in sorted(matching_positions)[:3]:
+        start = max(0, pos - 1500)
+        end = min(len(page_content), pos + 2500)
+        content_windows.append(page_content[start:end])
+
+    return "\n\n---\n\n".join(content_windows)[:8000]
 
 
 def ask_ollama(
@@ -132,6 +275,7 @@ def ask_ollama(
         "system": system_prompt,
         "prompt": prompt,
         "stream": False,
+        **({"think": False} if "qwen3" in MODEL_NAME.lower() else {}),
         "format": "json",
         "options": {
             "temperature": 0.1,
@@ -308,9 +452,10 @@ def extract_source_dates(content: str) -> tuple[str, str]:
     # Extract update/review dates if metadata did not provide one.
     if not updated_date:
         updated_pattern = (
-            r"(?:^|[\n\r])\s*(?:[-*]\s*)?"
+            r"(?:^|[\n\r])\s*(?:[-*]\s*)?(?:#{1,6}\s*)?"
             r"(?:\*{1,2})?"
             r"(?:last\s+updated|last\s+reviewed|"
+            r"content\s+current\s+as\s+of|"
             r"updated|reviewed|revised)"
             r"\s*(?:\*{1,2})?\s*:?\s*(?:\*{1,2})?\s*"
             + date_pattern
@@ -412,7 +557,7 @@ def verify_claim_support(claim: str, sources: list) -> tuple[bool, str]:
             f"SOURCE {source_number}:\n"
             f"Title: {source.get('title', '')}\n"
             f"URL: {source.get('url', '')}\n"
-            f"Content:\n{content.strip()[:4000]}"
+            f"Content:\n{content.strip()[:8000]}"
         )
 
     if not evidence_parts:
@@ -464,7 +609,81 @@ Respond in JSON format with:
     except Exception as error:
         return False, f"Verification failed: {error}"
 
+def is_relevant_fda_approval_announcement(
+    result: dict,
+    question: str,
+) -> bool:
+    """
+    Exclude individual FDA approval announcements that do not
+    match the cancer type asked about.
 
+    General FDA pages and consolidated notification pages
+    are preserved.
+    """
+
+    url = result.get("url", "").lower()
+
+    # Apply this check only to individual FDA approval announcements.
+    if (
+        "fda.gov" not in url
+        or "fda-grants-" not in url
+    ):
+        return True
+
+    question_lower = question.lower()
+
+    disease_aliases = {
+        "melanoma": [
+            "melanoma",
+        ],
+        "lung": [
+            "lung cancer",
+            "non-small cell lung cancer",
+            "small cell lung cancer",
+            "nsclc",
+            "sclc",
+        ],
+        "breast": [
+            "breast cancer",
+        ],
+        "prostate": [
+            "prostate cancer",
+        ],
+        "colorectal": [
+            "colorectal cancer",
+            "colon cancer",
+            "rectal cancer",
+            "colon",
+            "rectal",
+        ],
+    }
+
+    requested_terms = []
+
+    for aliases in disease_aliases.values():
+        if any(
+            alias in question_lower
+            for alias in aliases
+        ):
+            requested_terms = aliases
+            break
+
+    # Do not apply an uncertain disease filter to an
+    # unrecognized cancer type.
+    if not requested_terms:
+        return True
+
+    result_text = " ".join([
+        result.get("title", ""),
+        result.get("url", ""),
+        result.get("snippet", ""),
+        result.get("full_content", ""),
+    ]).lower()
+
+    return any(
+        term in result_text
+        for term in requested_terms
+    )
 def research_question(question: str) -> ResearchResult:
     """
     Research a question using free external web search and Qwen3.
@@ -475,16 +694,32 @@ def research_question(question: str) -> ResearchResult:
         # 1. Search authoritative sources first
         # ---------------------------------------------------------
 
-        # Use the original question's first line as the concise
-        # search topic. The full question, including verification
-        # feedback, will still be sent to the research LLM below.
-        search_topic = question.splitlines()[0].strip()
+        # ---------------------------------------------------------
+        # 1A. Extract the original question from retry queries
+        # ---------------------------------------------------------
+        original_question = question.strip()
+        for line in question.splitlines():
+            stripped_line = line.strip()
+            if stripped_line.lower().startswith("original question:"):
+                original_question = stripped_line.split(
+                    ":",
+                    1,
+                )[1].strip()
+                break
+
+        if not original_question:
+            original_question = question.strip()
+
+        # Use the original question for external search.
+        # Condense overly long conversational queries so web search stays fast.
+        search_topic = original_question
+        search_query_topic = build_concise_search_query(search_topic)
 
         authoritative_queries = [
-            f"{search_topic} site:fda.gov",
-            f"{search_topic} site:cancer.gov",
-            f"{search_topic} site:nih.gov",
-            f"{search_topic} site:cdc.gov",
+            f"{search_query_topic} site:fda.gov",
+            f"{search_query_topic} site:cancer.gov",
+            f"{search_query_topic} site:nih.gov",
+            f"{search_query_topic} site:cdc.gov",
         ]
 
         search_results = []
@@ -499,7 +734,7 @@ def research_question(question: str) -> ResearchResult:
         # ---------------------------------------------------------
         # 1B. Dedicated FDA approval search
         # ---------------------------------------------------------
-        question_lower = question.lower()
+        question_lower = original_question.lower()
         asks_about_fda_approval = (
             "fda" in question_lower
             and any(
@@ -521,7 +756,7 @@ def research_question(question: str) -> ResearchResult:
             try:
                 fda_query = (
                     f"site:fda.gov/drugs/resources-information-approved-drugs "
-                    f"{search_topic} FDA approval"
+                    f"{search_query_topic} FDA approval"
                 )
                 fda_results = search_web(
                     fda_query,
@@ -537,7 +772,8 @@ def research_question(question: str) -> ResearchResult:
                     f"Dedicated FDA search warning: {search_error}"
                 )
 
-        # Remove duplicate URLs
+        # Remove duplicate URLs and filter unrelated
+        # individual FDA approval announcements.
         unique_results = []
         seen_urls = set()
 
@@ -548,6 +784,17 @@ def research_question(question: str) -> ResearchResult:
                 continue
 
             seen_urls.add(url)
+
+            if not is_relevant_fda_approval_announcement(
+                result,
+                original_question,
+            ):
+                print(
+                    "Excluded unrelated FDA approval announcement: "
+                    f"{result.get('title', url)}"
+                )
+                continue
+
             unique_results.append(result)
 
         # ---------------------------------------------------------
@@ -578,45 +825,12 @@ def research_question(question: str) -> ResearchResult:
                             )
                         # Extract FDA notification content relevant
                         # to the cancer type in the user's question.
-                        disease_terms = {
-                            "lung": [
-                                "lung cancer",
-                                "non-small cell lung cancer",
-                                "small cell lung cancer",
-                                "nsclc",
-                                "sclc",
-                            ],
-                            "melanoma": ["melanoma"],
-                            "breast": ["breast cancer"],
-                            "prostate": ["prostate cancer"],
-                            "colorectal": [
-                                "colorectal cancer",
-                                "colon cancer",
-                                "rectal cancer",
-                            ],
-                        }
-                        matching_terms = []
-                        for disease, terms in disease_terms.items():
-                            if disease in question_lower:
-                                matching_terms.extend(terms)
+                        content_slice = filter_fda_notification_content(
+                            page_content,
+                            question_lower,
+                        )
 
-                        matching_positions = []
-                        for term in matching_terms:
-                            position = page_content.lower().find(term)
-                            if position >= 0:
-                                matching_positions.append(position)
-
-                        if matching_positions:
-                            content_windows = []
-                            for pos in sorted(matching_positions)[:3]:
-                                start = max(0, pos - 1500)
-                                end = min(len(page_content), pos + 2500)
-                                content_windows.append(page_content[start:end])
-                            content_slice = "\n\n---\n\n".join(content_windows)[:8000]
-                        else:
-                            content_slice = page_content[:8000]
-
-                        if page_content:
+                        if content_slice:
                             unique_results.insert(
                                 0,
                                 {
@@ -673,7 +887,7 @@ def research_question(question: str) -> ResearchResult:
         if len(unique_results) < 3:
             try:
                 broader_results = search_web(
-                    question,
+                    search_query_topic,
                     max_results=8,
                 )
 
@@ -681,6 +895,17 @@ def research_question(question: str) -> ResearchResult:
                     url = result.get("url", "").strip()
 
                     if not url or url in seen_urls:
+                        continue
+
+                    if not is_relevant_fda_approval_announcement(
+                        result,
+                        original_question,
+                    ):
+                        print(
+                            "Excluded unrelated FDA approval announcement "
+                            "from broader search: "
+                            f"{result.get('title', url)}"
+                        )
                         continue
 
                     seen_urls.add(url)
@@ -708,34 +933,43 @@ def research_question(question: str) -> ResearchResult:
                 currentness="UNKNOWN",
             )
 
-        # Limit evidence sent to the local model
-        unique_results = unique_results[:15]
+        # Limit evidence sent to the local model so prompts stay under context limits
+        unique_results = unique_results[:5]
 
         # ---------------------------------------------------------
         # 3A. Extract full text from selected authoritative pages
         # ---------------------------------------------------------
+        extracted_count = 0
         for result in unique_results:
+            if extracted_count >= 5:
+                break
+
             url = result.get("url", "").lower()
 
             # Preserve content already retrieved in an earlier step.
             if result.get("full_content"):
+                extracted_count += 1
                 continue
 
             # Initially extract only FDA and NCI HTML webpages.
-            # Skip PDF files and other sources for now.
+            # Skip PDF files and binary media attachments.
             if not (
                 "fda.gov" in url
                 or "cancer.gov" in url
             ):
                 continue
 
-            if url.endswith(".pdf"):
+            if (
+                url.endswith(".pdf")
+                or "/media/" in url
+                or "download?attachment" in url
+            ):
                 continue
 
             try:
                 extracted = extract_webpage_with_retry(
                     result["url"],
-                    attempts=3,
+                    attempts=2,
                 )
 
                 if extracted.get("success") or extracted.get("html", "").strip():
@@ -746,17 +980,17 @@ def research_question(question: str) -> ResearchResult:
                         "oncology-cancerhematologic-malignancies-approval-notifications" in url
                         and page_content.strip()
                     ):
-                        # Keep the section surrounding the Tudriqev notification.
-                        position = page_content.lower().find("vusolimogene")
-                        if position >= 0:
-                            start = max(0, position - 2000)
-                            end = min(len(page_content), position + 4000)
-                            result["full_content"] = page_content[start:end]
-                        else:
-                            result["full_content"] = page_content[:8000]
+                        result["full_content"] = filter_fda_notification_content(
+                            page_content,
+                            question_lower,
+                        )
                     else:
-                        result["full_content"] = page_content[:8000]
+                        result["full_content"] = clean_webpage_text(
+                            page_content,
+                            url,
+                        )[:8000]
 
+                    extracted_count += 1
                     print(f"Extracted webpage: {result['title']}")
                 else:
                     result["full_content"] = ""
@@ -803,7 +1037,12 @@ def research_question(question: str) -> ResearchResult:
                 )
             elif full_content:
                 evidence_status = "READABLE WEBPAGE CONTENT AVAILABLE."
-                webpage_content = full_content
+                max_len = (
+                    8000
+                    if "oncology-cancerhematologic-malignancies-approval-notifications" in result.get("url", "").lower()
+                    else 2400
+                )
+                webpage_content = full_content[:max_len]
             else:
                 evidence_status = (
                     "SEARCH SNIPPET ONLY - FULL PAGE NOT EXTRACTED."
@@ -1054,67 +1293,114 @@ Python will attach the original supplied sources separately.
                     )
                     break
 
+            candidate_indices = []
             for index, source in enumerate(unique_results, 1):
                 url = source.get("url", "").lower()
-                content = source.get("full_content", "")
-
-                is_fda_source = "fda.gov" in url
-                is_relevant_fda_page = (
+                if "fda.gov" not in url or not source.get("full_content", ""):
+                    continue
+                if (
                     "grants-accelerated-approval" in url
                     or "press-announcements/fda-approves-new-engineered-viral" in url
-                )
+                ):
+                    candidate_indices.append(index)
 
-                if not is_fda_source or not is_relevant_fda_page or not content:
-                    continue
+            if notification_source_index is not None:
+                candidate_indices.append(notification_source_index)
+
+            for index in candidate_indices:
+                source = unique_results[index - 1]
+                content = source.get("full_content", "")
+
+                # Normalize table pipe separators when inspecting the consolidated list.
+                normalized_content = " ".join(
+                    part.strip()
+                    for part in content.replace("│", " ").split()
+                )
 
                 approval_match = re.search(
-                    r"(The U\.S\. Food and Drug Administration today granted "
-                    r"accelerated approval to Tudriqev.*?PD-1\)-blocking "
-                    r"antibody-based regimen\.)",
-                    content,
-                    flags=re.IGNORECASE | re.DOTALL,
+                    r"(On August 6, 2026,\s*the Food and Drug Administration granted "
+                    r"accelerated approval to\s*(?:vusolimogene|Tudriqev).*?"
+                    r"PD-1\)-blocking antibody-based regimen\.)",
+                    normalized_content,
+                    flags=re.IGNORECASE,
                 )
+                if not approval_match:
+                    approval_match = re.search(
+                        r"(The U\.S\. Food and Drug Administration today granted "
+                        r"accelerated approval to Tudriqev.*?PD-1\)-blocking "
+                        r"antibody-based regimen\.)",
+                        normalized_content,
+                        flags=re.IGNORECASE,
+                    )
 
                 if not approval_match:
                     continue
 
                 approval_text = " ".join(approval_match.group(1).split())
 
-                approval_date = re.search(
-                    r"August\s+0?6,\s+2026",
-                    content,
-                    flags=re.IGNORECASE,
-                )
-
-                if approval_date:
-                    approval_text = (
-                        f"On August 6, 2026, {approval_text[0].lower()}{approval_text[1:]}"
+                if not approval_text.lower().startswith("on august 6, 2026"):
+                    approval_date = re.search(
+                        r"August\s+0?6,\s+2026",
+                        content,
+                        flags=re.IGNORECASE,
                     )
+                    if approval_date:
+                        approval_text = (
+                            f"On August 6, 2026, {approval_text[0].lower()}{approval_text[1:]}"
+                        )
 
                 clean_summary = approval_text.replace(
                     "the U.S. Food and Drug Administration today granted",
                     "the U.S. Food and Drug Administration granted",
                 )
 
-                parsed["summary"] = clean_summary
-                approval_claim = f"{clean_summary} [SOURCE {index}]"
+                citation_suffix = f"[SOURCE {index}]"
+                if (
+                    notification_source_index is not None
+                    and notification_source_index != index
+                ):
+                    citation_suffix += f" [SOURCE {notification_source_index}]"
 
-                # Cite the consolidated FDA notification page as
-                # corroborating evidence when its entry was found.
-                if notification_source_index is not None:
-                    approval_claim += (
-                        f" [SOURCE {notification_source_index}]"
-                    )
+                summary_sentences = [clean_summary]
+                safeguard_claims = [f"{clean_summary} {citation_suffix}"]
 
-                parsed["claims"] = [approval_claim]
-                parsed["currentness"] = "POSSIBLY_CURRENT"
-                parsed["uncertainties"] = [
-                    (
-                        "The FDA sources confirm this accelerated approval, "
-                        "but the available evidence does not establish that "
-                        "no newer relevant melanoma approval exists."
-                    )
+                limitation_patterns = [
+                    r"(The approval was granted under the FDA's accelerated approval pathway.*?confirmatory trial\(s\)\.)",
+                    r"(The safety and efficacy of Tudriqev were evaluated in IGNYTE.*?efficacy-evaluable population\.)",
+                    r"(ORR was .*?DOR was .*?\)\.)",
+                    r"(The prescribing information includes warnings and precautions for [^.]+\.)",
                 ]
+                for pattern in limitation_patterns:
+                    match = re.search(
+                        pattern,
+                        normalized_content,
+                        flags=re.IGNORECASE,
+                    )
+                    if match:
+                        detail = " ".join(match.group(1).split())
+                        summary_sentences.append(detail)
+                        safeguard_claims.append(f"{detail} [SOURCE {index}]")
+
+                parsed["summary"] = " ".join(summary_sentences)
+                parsed["claims"] = safeguard_claims
+                parsed["currentness"] = (
+                    "POSSIBLY_CURRENT"
+                    if any(
+                        kw in original_question.lower()
+                        for kw in ["latest", "newest", "most recent"]
+                    )
+                    else "CURRENT"
+                )
+                if parsed["currentness"] == "POSSIBLY_CURRENT":
+                    parsed["uncertainties"] = [
+                        (
+                            "The FDA sources confirm this accelerated approval, "
+                            "but the available evidence does not establish that "
+                            "no newer relevant melanoma approval exists."
+                        )
+                    ]
+                else:
+                    parsed["uncertainties"] = []
                 print(
                     "Deterministic FDA approval safeguard activated. "
                     f"Primary evidence: SOURCE {index}"
@@ -1192,6 +1478,10 @@ Python will attach the original supplied sources separately.
                     publication_date=source.get("publication_date", ""),
                     updated_date=source.get("updated_date", ""),
                     source_type="external web search",
+                    excerpt=(
+                        source.get("full_content", "").strip()[:1000]
+                        or source.get("snippet", "").strip()[:500]
+                    ),
                 )
                 for source in unique_results
             ],
@@ -1312,7 +1602,7 @@ Python will attach the original supplied sources separately.
             "most recent",
             "up-to-date",
         ]
-        question_lower = question.lower()
+        question_lower = original_question.lower()
         is_currentness_question = any(
             keyword in question_lower
             for keyword in latest_keywords

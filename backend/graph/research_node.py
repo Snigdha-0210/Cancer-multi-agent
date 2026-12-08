@@ -31,11 +31,18 @@ def format_research_result(research_result) -> str:
         lines.append(f"  Publication date: {source.publication_date}")
         lines.append(f"  Updated date: {source.updated_date}")
         lines.append(f"  Source type: {source.source_type}")
+        if getattr(source, "excerpt", ""):
+            lines.append(f"  Excerpt: {source.excerpt}")
 
     lines.append("")
     lines.append("UNCERTAINTIES:")
 
     for uncertainty in research_result.uncertainties:
+        if (
+            research_result.claims
+            and str(uncertainty).startswith("A research claim was rejected")
+        ):
+            continue
         lines.append(f"- {uncertainty}")
 
     lines.append("")

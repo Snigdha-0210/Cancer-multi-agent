@@ -80,7 +80,7 @@ export default function MessageBubble({ message, onInspect, isSelected }) {
           <div className="card-header-bar">
             <div className="card-header-left">
               <VerificationBadge
-                status={message.verification_status || 'PASS'}
+                status={message.verification_status || 'UNKNOWN'}
                 attempts={message.verification_attempts || 1}
                 mode={message.mode}
               />

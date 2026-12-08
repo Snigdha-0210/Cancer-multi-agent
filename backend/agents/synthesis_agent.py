@@ -3,7 +3,7 @@ import urllib.request
 
 
 OLLAMA_URL = "http://localhost:11434/api/generate"
-MODEL_NAME = "llama3.2:3b"
+MODEL_NAME = "qwen3:8b"
 
 
 SYSTEM_PROMPT = """
@@ -71,6 +71,12 @@ def ask_ollama(system_prompt: str, user_prompt: str) -> str:
         "system": system_prompt,
         "prompt": user_prompt,
         "stream": False,
+        **({"think": False} if "qwen3" in MODEL_NAME.lower() else {}),
+        "options": {
+            "temperature": 0.1,
+            "num_ctx": 8192,
+            "num_predict": 1200,
+        },
     }
 
     request = urllib.request.Request(
@@ -93,25 +99,23 @@ def synthesize_answer(
     emergency_evidence: str = "",
 ) -> str:
 
+    evidence_sections = []
+    if faculty_evidence.strip():
+        evidence_sections.append(f"FACULTY RAG EVIDENCE:\n\n{faculty_evidence.strip()}")
+    if research_evidence.strip():
+        evidence_sections.append(f"CURRENT RESEARCH EVIDENCE:\n\n{research_evidence.strip()}")
+    if emergency_evidence.strip():
+        evidence_sections.append(f"EMERGENCY/SAFETY EVIDENCE:\n\n{emergency_evidence.strip()}")
+
+    joined_evidence = "\n\n\n".join(evidence_sections) or "NO EVIDENCE SUPPLIED."
+
     user_prompt = f"""
 USER QUESTION:
 
 {question}
 
 
-FACULTY RAG EVIDENCE:
-
-{faculty_evidence}
-
-
-CURRENT RESEARCH EVIDENCE:
-
-{research_evidence}
-
-
-EMERGENCY/SAFETY EVIDENCE:
-
-{emergency_evidence}
+{joined_evidence}
 
 
 Using ONLY the evidence above, create a proposed answer to the
@@ -120,12 +124,27 @@ user's question.
 Requirements:
 
 - Clearly distinguish older faculty evidence from current
-  external evidence.
-- Preserve important limitations.
+  external evidence when both are provided.
+- Include all relevant management strategies, supportive medicines,
+  monitoring, and dose-adjustment facts present in the evidence.
+- Preserve important limitations, contraindications, eligibility criteria,
+  and accelerated-approval conditions when present.
+- When citing a clinical trial from the evidence (such as IGNYTE),
+  include its trial design, patient population, disease stage, and
+  prior-treatment requirements rather than omitting eligibility details.
+- Do not add outside medical knowledge (for example, do not insert
+  ABCDE mole rules, drug classes, or trial outcomes that are not explicitly
+  written in the supplied evidence above).
+- If part of the user's question is not covered by the supplied evidence,
+  explicitly state which part is not covered rather than filling it in from memory.
+- Keep the answer concise (4 to 8 clear factual sentences) so every claim
+  can be strictly traced to the supplied evidence.
+- Do not add sections complaining about unused agents or missing
+  external/emergency evidence when those sources were not requested.
 - Do not invent missing information.
 - Do not diagnose or prescribe.
 - Include relevant source names and dates.
-- If the evidence is insufficient or conflicting, say so.
+- If the evidence is insufficient or conflicting, say so concisely.
 """
 
     try:

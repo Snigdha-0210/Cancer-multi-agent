@@ -11,7 +11,7 @@ from backend.safety.emergency_rules import detect_emergency_keywords
 # ============================================================
 
 OLLAMA_URL = "http://localhost:11434/api/generate"
-MODEL_NAME = "llama3.2:3b"
+MODEL_NAME = "qwen3:8b"
 
 
 # ============================================================
@@ -135,7 +135,11 @@ def ask_ollama(prompt: str) -> str:
         "system": SYSTEM_PROMPT,
         "prompt": prompt,
         "stream": False,
+        **({"think": False} if "qwen3" in MODEL_NAME.lower() else {}),
         "format": "json",
+        "options": {
+            "temperature": 0.1,
+        },
     }
 
     request = urllib.request.Request(
@@ -154,6 +158,56 @@ def ask_ollama(prompt: str) -> str:
 # ============================================================
 # ROUTER
 # ============================================================
+
+def _classify_question_flags(question: str) -> tuple[bool, bool, bool]:
+    """Return (is_temporal, asks_about_faculty_material, asks_about_faculty_and_currentness)."""
+    q_lower = question.lower()
+    temporal_keywords = [
+        "latest",
+        "current",
+        "currently",
+        "recent",
+        "newest",
+        "updated",
+        "up-to-date",
+        "up to date",
+        "2026",
+        "fda approval",
+        "fda-approved",
+        "accelerated approval",
+        "new approved",
+    ]
+    is_temporal = any(keyword in q_lower for keyword in temporal_keywords)
+    asks_about_faculty_material = any(
+        term in q_lower
+        for term in [
+            "faculty material",
+            "faculty pdf",
+            "faculty pdfs",
+            "our pdf",
+            "our material",
+            "provided material",
+        ]
+    )
+    asks_about_faculty_and_currentness = (
+        asks_about_faculty_material
+        and any(
+            term in q_lower
+            for term in [
+                "current",
+                "currently",
+                "latest",
+                "up-to-date",
+                "up to date",
+            ]
+        )
+    )
+    return (
+        is_temporal,
+        asks_about_faculty_material,
+        asks_about_faculty_and_currentness,
+    )
+
 
 def route_question(question: str) -> RouterDecision:
 
@@ -211,45 +265,11 @@ def route_question(question: str) -> RouterDecision:
         decision.synthesis = True
         decision.verification = True
 
-        q_lower = question.lower()
-
-        temporal_keywords = [
-            "latest",
-            "current",
-            "currently",
-            "recent",
-            "newest",
-            "updated",
-            "up-to-date",
-            "up to date",
-            "2026",
-            "fda approval",
-            "fda-approved",
-            "new approved",
-        ]
-
-        is_temporal = any(
-            keyword in q_lower
-            for keyword in temporal_keywords
-        )
-
-        asks_about_faculty_and_currentness = (
-            any(term in q_lower for term in [
-                "faculty material",
-                "faculty pdf",
-                "faculty pdfs",
-                "our pdf",
-                "our material",
-                "provided material",
-            ])
-            and any(term in q_lower for term in [
-                "current",
-                "currently",
-                "latest",
-                "up-to-date",
-                "up to date",
-            ])
-        )
+        (
+            is_temporal,
+            asks_about_faculty_material,
+            asks_about_faculty_and_currentness,
+        ) = _classify_question_flags(question)
 
         if decision.emergency:
             decision.faculty_rag = False
@@ -260,8 +280,8 @@ def route_question(question: str) -> RouterDecision:
             decision.current_research = True
 
         elif is_temporal:
-            decision.faculty_rag = True
             decision.current_research = True
+            decision.faculty_rag = asks_about_faculty_material
 
         else:
             # Default ordinary cancer questions to faculty RAG.
@@ -283,37 +303,24 @@ def route_question(question: str) -> RouterDecision:
         # DETERMINISTIC FALLBACK
         # ----------------------------------------------------
 
-        q_lower = question.lower()
-
-        temporal_keywords = [
-            "latest",
-            "current",
-            "recent",
-            "newest",
-            "updated",
-            "2026",
-            "fda approval",
-            "fda-approved",
-            "new approved",
-        ]
-
-        is_temporal = any(
-            keyword in q_lower
-            for keyword in temporal_keywords
-        )
+        is_temporal, asks_about_faculty_material, _ = _classify_question_flags(question)
 
         if is_temporal:
 
             return RouterDecision(
-                faculty_rag=True,
+                faculty_rag=asks_about_faculty_material,
                 current_research=True,
                 emergency=False,
                 synthesis=True,
                 verification=True,
                 intent="current_research",
                 reason=(
-                    "Question involves recent updates alongside "
-                    "foundational knowledge."
+                    "Question involves recent external updates."
+                    if not asks_about_faculty_material
+                    else (
+                        "Question involves recent updates alongside "
+                        "foundational knowledge."
+                    )
                 ),
                 confidence="HIGH",
                 priority="NORMAL",

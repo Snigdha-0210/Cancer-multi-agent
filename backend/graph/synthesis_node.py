@@ -17,8 +17,25 @@ def synthesis_node(state: AgentState) -> AgentState:
         raise ValueError("Question cannot be empty.")
 
     faculty_evidence = state.get("faculty_evidence", "")
+    faculty_retrieved_chunks = state.get("faculty_retrieved_chunks", [])
     research_evidence = state.get("research_evidence", "")
     emergency_response = state.get("emergency_response", "")
+
+    if faculty_retrieved_chunks and faculty_evidence.strip():
+        raw_chunk_blocks = []
+        for i, chunk in enumerate(faculty_retrieved_chunks, 1):
+            doc = chunk.get("document", "Unknown")
+            p_start = chunk.get("page_start", "?")
+            p_end = chunk.get("page_end", "?")
+            text = chunk.get("text", "").strip()
+            raw_chunk_blocks.append(
+                f"[FAC_{i}: {doc} (Pages {p_start}-{p_end})]\n{text}"
+            )
+        faculty_evidence = (
+            faculty_evidence.strip()
+            + "\n\nRAW RETRIEVED FACULTY PASSAGES:\n"
+            + "\n\n".join(raw_chunk_blocks)
+        )
 
     proposed_answer = synthesize_answer(
         question=question,

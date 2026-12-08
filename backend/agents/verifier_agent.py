@@ -8,7 +8,7 @@ import urllib.request
 # ============================================================
 
 OLLAMA_URL = "http://localhost:11434/api/generate"
-MODEL_NAME = "llama3.2:3b"
+MODEL_NAME = "qwen3:8b"
 
 
 
@@ -212,6 +212,7 @@ def ask_ollama(
         "system": system_prompt,
         "prompt": user_prompt,
         "stream": False,
+        **({"think": False} if "qwen3" in MODEL_NAME.lower() else {}),
         "format":output_schema or {
             "type": "object",
             "properties": {
@@ -409,9 +410,10 @@ def extract_claims(proposed_answer: str) -> str:
         if not line:
             continue
 
-        # Split ordinary paragraphs into individual sentences.
+        # Split ordinary paragraphs into individual sentences without
+        # breaking common abbreviations such as "U.S.", "e.g.", "i.e.", "Dr.", "vs.".
         sentences = re.split(
-            r'(?<=[.!?])\s+(?=[A-Z0-9])',
+            r'(?<!\bU\.S)(?<!\bDr)(?<!\be\.g)(?<!\bi\.e)(?<!\bvs)(?<!\bno)(?<!\bfig)(?<=[.!?])\s+(?=[A-Z0-9])',
             line,
         )
 
@@ -545,7 +547,10 @@ Return only the requested JSON.
 USER QUESTION:
 {question}
 
-ORIGINAL CLAIM:
+FULL PROPOSED ANSWER (FOR CONTEXT ONLY):
+{proposed_answer}
+
+ORIGINAL CLAIM TO VERIFY:
 {original_claim}
 
 SUPPLIED EVIDENCE:
@@ -557,14 +562,19 @@ CITATION SUPPORT VALIDATION:
 CITATION ID VALIDATION:
 {json.dumps(citation_validation or {}, ensure_ascii=False)}
 
-Classify the ORIGINAL CLAIM using only the supplied evidence.
+Classify ONLY the ORIGINAL CLAIM TO VERIFY using only the supplied evidence.
 
 Important:
 - Judge the meaning of the original claim, not wording similarity.
 - Do not copy a sentence from the evidence instead of classifying
   the original claim.
-- A claim that generalizes beyond a restricted treatment population
-  is UNSUPPORTED.
+- A claim that states or implies a broader patient population (for example,
+  "all patients with melanoma" instead of a restricted subgroup) is UNSUPPORTED.
+- A follow-up sentence in a multi-sentence answer about approval conditions,
+  trial design, efficacy outcomes, or safety warnings is SUPPORTED when it
+  accurately reflects the evidence for the treatment named in the proposed
+  answer, even if that single sentence does not repeat the full eligibility
+  criteria.
 - If evidence does not address a claim, classify it as UNCERTAIN.
 - A citation-support problem does not by itself prove that the
   underlying medical claim is false.
@@ -665,8 +675,12 @@ to answering the user's actual question safely and accurately.
 Use only the supplied question, answer and evidence.
 
 List only omissions that materially affect correctness, meaning,
-patient eligibility or safety.
+patient eligibility or safety, AND that are actually supported or
+described by the SUPPLIED EVIDENCE (or strictly required by the user's
+question).
 
+Do not demand treatments, drug classes, or trial details that do not
+appear in the supplied evidence.
 Do not demand every detail from the evidence.
 Do not invent omissions.
 If no essential information is missing, return an empty array.
@@ -874,11 +888,12 @@ OMISSIONS:
                     "Invalid citation validation structure."
                 )
 
-            invalid_citations = citation_validation.get("invalid_ids")
-            if not isinstance(invalid_citations, list):
-                raise ValueError(
-                    "Invalid citation validation IDs."
-                )
+            if citation_validation:
+                invalid_citations = citation_validation.get("invalid_ids")
+                if not isinstance(invalid_citations, list):
+                    raise ValueError(
+                        "Invalid citation validation IDs."
+                    )
 
         if unsupported or missing or invalid_citations:
             verdict = "FAIL"

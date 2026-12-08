@@ -1,31 +1,35 @@
 import React from 'react';
 import { ShieldCheck, ShieldAlert, ShieldX, Cpu } from 'lucide-react';
 
-/**
- * VerificationBadge renders the clinical verification status of a response.
- *
- * @param {Object} props
- * @param {string} props.status - "PASS" | "FAIL" | "UNKNOWN" | string
- * @param {number} [props.attempts=1] - Number of verification attempts
- * @param {boolean} [props.showAttempts=true] - Whether to display attempt counter
- * @param {string} [props.mode="live"] - "mock" | "live" | string
- */
 export default function VerificationBadge({
   status,
   attempts = 1,
   showAttempts = true,
   mode = 'live',
 }) {
-  const normStatus = (status || '').toUpperCase();
+  const normStatus = (status || 'UNKNOWN').toUpperCase();
   const isMock = mode === 'mock';
 
-  // In mock development mode, never imply real evidence was verified
+  // Emergency responses bypass ordinary verification.
+  if (normStatus === 'NOT_APPLICABLE') {
+    return (
+      <span
+        className="verification-badge unknown"
+        title="Ordinary answer verification was not applicable to this emergency response."
+      >
+        <ShieldAlert size={14} />
+        <span>Not Applicable</span>
+      </span>
+    );
+  }
+
+  // Mock mode must never imply real evidence verification.
   if (isMock) {
     if (normStatus === 'PASS') {
       return (
         <span
           className="verification-badge mock"
-          title="Development simulation: Verification simulated (mock mode)"
+          title="Development simulation: verification was simulated, not performed on real evidence."
         >
           <Cpu size={14} />
           <span>Development Simulation</span>
@@ -42,7 +46,7 @@ export default function VerificationBadge({
       return (
         <span
           className="verification-badge fail"
-          title="Verification failed (simulated)"
+          title="Verification failed in development simulation."
         >
           <ShieldX size={14} />
           <span>Verification Failed</span>
@@ -58,7 +62,7 @@ export default function VerificationBadge({
     return (
       <span
         className="verification-badge unknown"
-        title="Unable to verify (simulated)"
+        title="Unable to determine verification status in development simulation."
       >
         <ShieldAlert size={14} />
         <span>Unable to Verify</span>
@@ -71,12 +75,15 @@ export default function VerificationBadge({
     );
   }
 
-  // Live Multi-Agent System Mode
+  // Live mode: automated evidence checks, not clinical validation.
   if (normStatus === 'PASS') {
     return (
-      <span className="verification-badge pass" title="Clinically verified across evidence sources">
+      <span
+        className="verification-badge pass"
+        title="Automated evidence checks passed. This does not establish clinical accuracy."
+      >
         <ShieldCheck size={14} />
-        <span>Verified Evidence</span>
+        <span>Evidence Checks Passed</span>
         {showAttempts && (
           <span className="verification-attempts-tag">
             {attempts} {attempts === 1 ? 'attempt' : 'attempts'}
@@ -88,7 +95,10 @@ export default function VerificationBadge({
 
   if (normStatus === 'FAIL') {
     return (
-      <span className="verification-badge fail" title="Failed cross-verification or insufficient evidence">
+      <span
+        className="verification-badge fail"
+        title="Automated verification failed or found insufficient evidence."
+      >
         <ShieldX size={14} />
         <span>Verification Failed</span>
         {showAttempts && (
@@ -101,7 +111,10 @@ export default function VerificationBadge({
   }
 
   return (
-    <span className="verification-badge unknown" title="Unable to conclusively verify with current evidence">
+    <span
+      className="verification-badge unknown"
+      title="Unable to conclusively verify with the available evidence."
+    >
       <ShieldAlert size={14} />
       <span>Unable to Verify</span>
       {showAttempts && (
@@ -112,4 +125,3 @@ export default function VerificationBadge({
     </span>
   );
 }
-

@@ -5,19 +5,26 @@ import requests
 def search_web(query: str, max_results: int = 5):
     results = []
 
-    with DDGS() as ddgs:
-        search_results = ddgs.text(
-            query,
-            max_results=max_results,
-            backend="bing",
-        )
+    for backend in ("bing", "auto"):
+        try:
+            with DDGS() as ddgs:
+                search_results = ddgs.text(
+                    query,
+                    max_results=max_results,
+                    backend=backend,
+                )
 
-        for r in search_results:
-            results.append({
-                "title": r.get("title", ""),
-                "url": r.get("href", ""),
-                "snippet": r.get("body", "")
-            })
+                for r in search_results:
+                    results.append({
+                        "title": r.get("title", ""),
+                        "url": r.get("href", ""),
+                        "snippet": r.get("body", "")
+                    })
+            if results:
+                break
+        except Exception:
+            if backend == "auto" and not results:
+                raise
 
     return results
 

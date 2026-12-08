@@ -4,32 +4,119 @@ import Header from './components/Header';
 import ChatWindow from './components/ChatWindow';
 import ChatInput from './components/ChatInput';
 import AgentActivity from './components/AgentActivity';
-import { askQuestion, checkBackendHealth } from './services/api';
+import {
+  checkBackendHealth,
+  pollQuestionJob,
+  startAsyncQuestion,
+} from './services/api';
+
+const STORAGE_MESSAGES_KEY = 'oncoagent_messages_v1';
+const STORAGE_PENDING_JOB_KEY = 'oncoagent_pending_job_v1';
+
+function loadSavedMessages() {
+  try {
+    const raw = localStorage.getItem(STORAGE_MESSAGES_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function loadPendingJob() {
+  try {
+    const raw = localStorage.getItem(STORAGE_PENDING_JOB_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Main Application Component for OncoAgent AI.
  */
 export default function App() {
-  const [messages, setMessages] = useState([]);
-  const [isLoading, setIsLoading] = useState(false);
+  const [messages, setMessages] = useState(loadSavedMessages);
+  const [isLoading, setIsLoading] = useState(() => Boolean(loadPendingJob()?.jobId));
   const [error, setError] = useState(null);
-  const [lastQuestion, setLastQuestion] = useState('');
+  const [lastQuestion, setLastQuestion] = useState(() => loadPendingJob()?.question || '');
   const [systemMode, setSystemMode] = useState('mock'); // 'mock' | 'live' | 'offline'
   const [isPanelOpen, setIsPanelOpen] = useState(() => window.innerWidth > 960);
-  const [selectedMessage, setSelectedMessage] = useState(null);
+  const [selectedMessage, setSelectedMessage] = useState(() => {
+    const saved = loadSavedMessages();
+    for (let i = saved.length - 1; i >= 0; i -= 1) {
+      if (saved[i]?.role === 'assistant') return saved[i];
+    }
+    return null;
+  });
 
-  // Check backend health on load
   useEffect(() => {
-    async function initHealth() {
+    try {
+      localStorage.setItem(STORAGE_MESSAGES_KEY, JSON.stringify(messages));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [messages]);
+
+  const appendAssistantResponse = useCallback((response, fallbackQuestion) => {
+    const assistantMessage = {
+      id: `assistant-${Date.now()}`,
+      role: 'assistant',
+      question: response.question || fallbackQuestion,
+      answer: response.answer,
+      verification_status: response.verification_status || 'UNKNOWN',
+      sources: response.sources || [],
+      agents_used: response.agents_used || [],
+      verification_attempts: response.verification_attempts || 1,
+      mode: response.mode || 'live',
+      route: response.route || {},
+      timestamp: new Date().toISOString(),
+    };
+
+    setMessages((prev) => [...prev, assistantMessage]);
+    setSelectedMessage(assistantMessage);
+
+    if (response.mode) {
+      setSystemMode(response.mode);
+    }
+  }, []);
+
+  // Check backend health and resume any in-flight job after page refresh.
+  useEffect(() => {
+    let cancelled = false;
+
+    async function init() {
       const health = await checkBackendHealth();
-      if (health.online) {
-        setSystemMode(health.mode || 'mock');
-      } else {
-        setSystemMode('offline');
+      if (!cancelled) {
+        setSystemMode(health.online ? health.mode || 'mock' : 'offline');
+      }
+
+      const pending = loadPendingJob();
+      if (!pending?.jobId) return;
+
+      try {
+        const response = await pollQuestionJob(pending.jobId);
+        if (cancelled) return;
+        localStorage.removeItem(STORAGE_PENDING_JOB_KEY);
+        appendAssistantResponse(response, pending.question);
+      } catch (err) {
+        if (cancelled) return;
+        localStorage.removeItem(STORAGE_PENDING_JOB_KEY);
+        if (err.status !== 404) {
+          setError(err);
+        }
+      } finally {
+        if (!cancelled) {
+          setIsLoading(false);
+        }
       }
     }
-    initHealth();
-  }, []);
+
+    init();
+    return () => {
+      cancelled = true;
+    };
+  }, [appendAssistantResponse]);
 
   /**
    * Submit question to the multi-agent backend.
@@ -59,37 +146,23 @@ export default function App() {
       }
 
       try {
-        const response = await askQuestion(question);
-
-        const assistantMsgId = `assistant-${Date.now()}`;
-        const assistantMessage = {
-          id: assistantMsgId,
-          role: 'assistant',
-          question: response.question || question,
-          answer: response.answer,
-          verification_status: response.verification_status || 'PASS',
-          sources: response.sources || [],
-          agents_used: response.agents_used || [],
-          verification_attempts: response.verification_attempts || 1,
-          mode: response.mode || systemMode,
-          route: response.route || {},
-          timestamp: new Date().toISOString(),
-        };
-
-        setMessages((prev) => [...prev, assistantMessage]);
-        setSelectedMessage(assistantMessage);
-
-        if (response.mode) {
-          setSystemMode(response.mode);
-        }
+        const started = await startAsyncQuestion(question);
+        localStorage.setItem(
+          STORAGE_PENDING_JOB_KEY,
+          JSON.stringify({ jobId: started.job_id, question })
+        );
+        const response = await pollQuestionJob(started.job_id);
+        localStorage.removeItem(STORAGE_PENDING_JOB_KEY);
+        appendAssistantResponse(response, question);
       } catch (err) {
+        localStorage.removeItem(STORAGE_PENDING_JOB_KEY);
         console.error('Error in multi-agent pipeline:', err);
         setError(err);
       } finally {
         setIsLoading(false);
       }
     },
-    [isLoading, systemMode]
+    [appendAssistantResponse, isLoading]
   );
 
   const handleRetry = () => {
@@ -101,6 +174,9 @@ export default function App() {
     setSelectedMessage(null);
     setError(null);
     setLastQuestion('');
+    setIsLoading(false);
+    localStorage.removeItem(STORAGE_MESSAGES_KEY);
+    localStorage.removeItem(STORAGE_PENDING_JOB_KEY);
   };
 
   const handleInspectMessage = (msg) => {

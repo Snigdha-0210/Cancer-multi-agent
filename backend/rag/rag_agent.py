@@ -10,7 +10,7 @@ from backend.rag.retriever import SemanticRetriever
 # ============================================================
 
 OLLAMA_URL = "http://localhost:11434/api/generate"
-MODEL_NAME = "llama3.2:3b"
+MODEL_NAME = "qwen3:8b"
 
 
 # ============================================================
@@ -151,6 +151,12 @@ def ask_ollama(
         "system": system_prompt,
         "prompt": prompt,
         "stream": False,
+        **({"think": False} if "qwen3" in MODEL_NAME.lower() else {}),
+        "options": {
+            "temperature": 0.1,
+            "num_ctx": 8192,
+            "num_predict": 1200,
+        },
     }
 
     request = urllib.request.Request(
@@ -353,12 +359,22 @@ def validate_citation_support(
         answer_body,
     )
 
-    # Join wrapped lines while preserving separate bullet items.
-    answer_body = re.sub(
-        r"\n(?!\s*[-*]\s)",
-        " ",
-        answer_body,
-    )
+    # Join wrapped lines without merging headings or separate bullets.
+    raw_lines = answer_body.splitlines()
+    merged_lines = []
+    for raw_line in raw_lines:
+        stripped_line = raw_line.strip()
+        if (
+            not merged_lines
+            or not stripped_line
+            or not merged_lines[-1].strip()
+            or stripped_line.startswith(("#", "-", "*"))
+            or merged_lines[-1].lstrip().startswith("#")
+        ):
+            merged_lines.append(stripped_line)
+        else:
+            merged_lines[-1] += " " + stripped_line
+    answer_body = "\n".join(merged_lines)
 
     # Process the answer one line at a time.
     for line in answer_body.splitlines():
@@ -368,9 +384,9 @@ def validate_citation_support(
         if not line:
             continue
 
-        # Remove Markdown heading markers but preserve any claim on the same line.
-        line = re.sub(r"^#{1,6}\s+", "", line).strip()
-        if not line:
+        # Markdown headings are structural labels, not answer claims.
+        # Factual statements must appear in the body or bullet points.
+        if re.match(r"^#{1,6}\s+", line):
             continue
 
         # Remove common Markdown bullet formatting.
@@ -649,6 +665,16 @@ Do not create citation IDs that are not listed above.
 
 8. If one source supports several statements, you may
    cite it for each supported statement.
+
+9. Use concise headings where helpful. Headings must
+   be on separate lines and must not contain factual claims.
+
+10. Avoid unnecessary introductory or transition sentences.
+    Every factual sentence must have its own inline citation.
+
+11. Keep factual statements separate from headings.
+    Do not combine a heading and a factual statement
+    on the same line.
 """
 
     # --------------------------------------------------------
@@ -744,6 +770,63 @@ Do not create citation IDs that are not listed above.
         "Uncertain claims:",
         citation_support_validation["uncertain"],
     )
+
+    # --------------------------------------------------------
+    # Prune unverified/uncited claims when valid supported claims exist
+    # --------------------------------------------------------
+
+    has_failures = (
+        bool(citation_validation.get("invalid_ids"))
+        or bool(citation_support_validation.get("not_supported"))
+        or bool(citation_support_validation.get("uncertain"))
+        or bool(citation_support_validation.get("uncited_claims"))
+    )
+    supported_items = citation_support_validation.get("supported", [])
+
+    if has_failures and supported_items:
+        grouped_citations = {}
+        for item in supported_items:
+            claim_text = item["claim"].strip()
+            cid = item["citation_id"].strip()
+            if claim_text not in grouped_citations:
+                grouped_citations[claim_text] = []
+            if cid not in grouped_citations[claim_text]:
+                grouped_citations[claim_text].append(cid)
+
+        pruned_lines = []
+        used_ids = []
+        for claim_text, cids in grouped_citations.items():
+            markers = " ".join(f"[{cid}]" for cid in cids)
+            clean_claim = claim_text.rstrip()
+            if clean_claim.endswith((".", "!", "?")):
+                pruned_lines.append(f"- {clean_claim} {markers}")
+            else:
+                pruned_lines.append(f"- {clean_claim}. {markers}")
+            for cid in cids:
+                if cid not in used_ids:
+                    used_ids.append(cid)
+
+        source_lines = ["", "Sources:"]
+        for cid in used_ids:
+            try:
+                idx = int(cid.split("_")[1]) - 1
+                chunk = retrieved_chunks[idx]
+                source_lines.append(
+                    f"- [{cid}] {chunk.get('document', 'Unknown')} "
+                    f"(Pages {chunk.get('page_start', '?')}-{chunk.get('page_end', '?')})"
+                )
+            except (IndexError, ValueError):
+                continue
+
+        answer = "\n".join(pruned_lines + source_lines)
+        citation_validation = validate_faculty_citations(answer, retrieved_chunks)
+        citation_support_validation = {
+            "results": supported_items,
+            "uncited_claims": [],
+            "supported": supported_items,
+            "not_supported": [],
+            "uncertain": [],
+        }
 
     # --------------------------------------------------------
     # Build source list from citations actually used

@@ -31,7 +31,8 @@
 </p>
 
 > **Live Deployment (Option B):** **https://frontend-nu-two-lg6y5pse15.vercel.app**  
-> *(React + Vite frontend hosted on Vercel, connected over HTTPS tunnel to the local live FastAPI + Ollama `qwen3:8b` + 31,498-unit RAG backend.)*
+> *(React + Vite frontend hosted on Vercel, connected over HTTPS tunnel to the local live FastAPI + Ollama `qwen3:8b` + 31,498-unit RAG backend.)*  
+> **Phase-Wise Engineering & Error Report:** [docs/PROJECT_REPORT.md](docs/PROJECT_REPORT.md)
 
 </div>
 

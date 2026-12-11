@@ -31,6 +31,9 @@ class AgentState(TypedDict, total=False):
 
     research_evidence: str
     research_sources: list[dict[str, Any]]
+    research_synthesis_evidence: str
+    research_currentness: str
+    research_uncertainties: list[str]
 
     # ---------------------------------------------------------
     # EMERGENCY / SAFETY

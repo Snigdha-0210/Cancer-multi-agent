@@ -120,6 +120,14 @@ def build_final_response(state: AgentState) -> dict:
 
     return {
         "answer": state.get("final_answer", ""),
+        "research_currentness": state.get(
+            "research_currentness",
+            "",
+        ),
+        "research_uncertainties": state.get(
+            "research_uncertainties",
+            [],
+        ),
         "verification_status": state.get(
             "verification_status",
             "UNKNOWN",

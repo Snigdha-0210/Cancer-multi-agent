@@ -19,6 +19,7 @@ def test_pass():
 def test_fail_first_attempt():
     state = {
         "verification_status": "FAIL",
+        "verification_recommended_action": "RESEARCH",
         "verification_attempts": 1,
         "route": {
             "current_research": True,
@@ -34,6 +35,7 @@ def test_fail_first_attempt():
 def test_fail_second_attempt():
     state = {
         "verification_status": "FAIL",
+        "verification_recommended_action": "RESEARCH",
         "verification_attempts": MAX_VERIFICATION_ATTEMPTS,
         "route": {
             "current_research": True,
@@ -44,6 +46,19 @@ def test_fail_second_attempt():
         f"Expected verification_failed, got {result}"
     )
     print("PASS: Maximum attempts reached -> verification failed")
+
+
+def test_revise_first_attempt():
+    state = {
+        "verification_status": "FAIL",
+        "verification_recommended_action": "REVISE",
+        "verification_attempts": 1,
+    }
+    result = route_after_verification(state)
+    assert result == "retry_synthesis", (
+        f"Expected retry_synthesis, got {result}"
+    )
+    print("PASS: Revise recommendation on first attempt -> retry synthesis")
 
 
 def test_unknown():
@@ -62,6 +77,7 @@ if __name__ == "__main__":
     test_pass()
     test_fail_first_attempt()
     test_fail_second_attempt()
+    test_revise_first_attempt()
     test_unknown()
 
-    print("\nALL 4 VERIFICATION ROUTING TESTS PASSED")
+    print("\nALL 5 VERIFICATION ROUTING TESTS PASSED")

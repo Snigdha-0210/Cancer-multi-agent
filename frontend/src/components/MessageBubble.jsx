@@ -1,3 +1,4 @@
+
 import React from 'react';
 import {
   User,
@@ -53,6 +54,15 @@ export default function MessageBubble({ message, onInspect, isSelected }) {
   /* ── Assistant message ── */
   const agentsUsed = message.agents_used || [];
   const sources    = message.sources || [];
+  const researchCurrentness = message.research_currentness || '';
+  const researchUncertainties = message.research_uncertainties || [];
+
+  const showResearchQualification =
+    !isEmergency &&
+    (
+      (researchCurrentness && researchCurrentness !== 'CURRENT') ||
+      researchUncertainties.length > 0
+    );
 
   return (
     <div className="message-row assistant">
@@ -97,6 +107,44 @@ export default function MessageBubble({ message, onInspect, isSelected }) {
             </div>
           </div>
 
+          {/* Research currentness and uncertainty */}
+          {showResearchQualification && (
+            <div
+              className="research-qualification-box"
+              role="note"
+            >
+              <strong>Research evidence qualification</strong>
+
+              {researchCurrentness === 'POSSIBLY_CURRENT' && (
+                <p>
+                  The available sources confirm some recent information,
+                  but do not establish that no newer relevant developments exist.
+                </p>
+              )}
+
+              {researchCurrentness === 'OUTDATED' && (
+                <p>
+                  The available research is outdated and should not be
+                  treated as the latest guidance.
+                </p>
+              )}
+
+              {researchCurrentness === 'UNKNOWN' && (
+                <p>
+                  The currentness of the available research could not
+                  be established.
+                </p>
+              )}
+
+              {researchUncertainties.length > 0 && (
+                <ul>
+                  {researchUncertainties.map((item, index) => (
+                    <li key={index}>{item}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
           {/* Answer body */}
           <div className="card-answer-body">
             <div className="message-body-text">

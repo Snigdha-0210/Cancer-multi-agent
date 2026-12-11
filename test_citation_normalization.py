@@ -7,19 +7,26 @@ original_claim = (
     "Melanoma risk increases with ultraviolet exposure. [FAC_3]"
 )
 
+
 def fake_ollama(system_prompt, user_prompt, output_schema=None):
-    if output_schema is None:
+    if not isinstance(output_schema, dict):
+        raise AssertionError("Unexpected Ollama call without output schema.")
+
+    properties = output_schema.get("properties", {})
+
+    if "classification" in properties:
         return json.dumps({
-            "supported_claims": [
-                "Melanoma risk increases with ultraviolet exposure."
-            ],
-            "unsupported_or_problematic_claims": [],
-            "missing_information": [],
-            "confidence": "HIGH",
-            "recommended_action": "PASS",
+            "classification": "SUPPORTED",
+            "reason": "Controlled evidence supports the claim."
         })
 
-    raise AssertionError("Unexpected relevance-check call.")
+    if "missing_information" in properties:
+        return json.dumps({
+            "missing_information": []
+        })
+
+    raise AssertionError("Unexpected verifier schema.")
+
 
 with patch.object(verifier, "ask_ollama", side_effect=fake_ollama):
     raw_result = verifier.verify_answer(

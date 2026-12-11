@@ -4,7 +4,11 @@ from backend.agents.research_agent import research_question
 from backend.graph.state import AgentState
 
 
-def format_research_result(research_result) -> str:
+
+def format_research_result(
+    research_result,
+    include_metadata: bool = True,
+) -> str:
     """
     Convert the structured Research Agent result into text
     that can be passed to later LangGraph nodes.
@@ -31,25 +35,31 @@ def format_research_result(research_result) -> str:
         lines.append(f"  Publication date: {source.publication_date}")
         lines.append(f"  Updated date: {source.updated_date}")
         lines.append(f"  Source type: {source.source_type}")
+
         if getattr(source, "excerpt", ""):
             lines.append(f"  Excerpt: {source.excerpt}")
 
-    lines.append("")
-    lines.append("UNCERTAINTIES:")
+    if include_metadata:
+        lines.append("")
+        lines.append("UNCERTAINTIES:")
 
-    for uncertainty in research_result.uncertainties:
-        if (
-            research_result.claims
-            and str(uncertainty).startswith("A research claim was rejected")
-        ):
-            continue
-        lines.append(f"- {uncertainty}")
+        for uncertainty in research_result.uncertainties:
+            if (
+                research_result.claims
+                and str(uncertainty).startswith(
+                    "A research claim was rejected"
+                )
+            ):
+                continue
 
-    lines.append("")
-    lines.append("CURRENTNESS:")
-    lines.append(research_result.currentness)
+            lines.append(f"- {uncertainty}")
+
+        lines.append("")
+        lines.append("CURRENTNESS:")
+        lines.append(research_result.currentness)
 
     return "\n".join(lines)
+
 
 
 def research_node(state: AgentState) -> AgentState:
@@ -103,7 +113,30 @@ def research_node(state: AgentState) -> AgentState:
 
     result = research_question(research_query)
 
-    state["research_evidence"] = format_research_result(result)
+    # Keep complete research evidence for verification and auditing.
+    state["research_evidence"] = format_research_result(
+        result,
+        include_metadata=True,
+    )
+
+    # Give synthesis only the evidence needed to draft cited claims.
+    state["research_synthesis_evidence"] = format_research_result(
+        result,
+        include_metadata=False,
+    )
+
+    # Preserve evidence qualifications separately for the final response.
+    state["research_currentness"] = str(result.currentness).upper()
+    state["research_uncertainties"] = [
+        str(uncertainty)
+        for uncertainty in result.uncertainties
+        if not (
+            result.claims
+            and str(uncertainty).startswith(
+                "A research claim was rejected"
+            )
+        )
+    ]
 
     state["research_sources"] = [
         {
@@ -113,6 +146,8 @@ def research_node(state: AgentState) -> AgentState:
             "publication_date": source.publication_date,
             "updated_date": source.updated_date,
             "source_type": source.source_type,
+            "excerpt": source.excerpt,
+            "full_content": source.verification_content,
         }
         for source in result.sources
     ]

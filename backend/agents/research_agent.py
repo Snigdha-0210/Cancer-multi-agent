@@ -114,6 +114,7 @@ class ResearchSource(BaseModel):
     updated_date: str = ""
     source_type: str = ""
     excerpt: str = ""
+    verification_content: str = ""
 
 
 class ResearchResult(BaseModel):
@@ -973,6 +974,13 @@ def research_question(question: str) -> ResearchResult:
                 )
 
                 if extracted.get("success") or extracted.get("html", "").strip():
+                    extracted_url = extracted.get("url", "")
+
+                    if (
+                        isinstance(extracted_url, str)
+                        and extracted_url.startswith(("https://", "http://"))
+                    ):
+                        result["url"] = extracted_url
                     page_content = extracted["content"]
                     result["html_content"] = extracted.get("html", "")
                     
@@ -1481,6 +1489,18 @@ Python will attach the original supplied sources separately.
                     excerpt=(
                         source.get("full_content", "").strip()[:1000]
                         or source.get("snippet", "").strip()[:500]
+                    ),
+                    verification_content=(
+                        source.get("full_content", "").strip()[
+                            :(
+                                8000
+                                if "oncology-cancerhematologic-malignancies-approval-notifications"
+                                in source.get("url", "").lower()
+                                else 2400
+                            )
+                        ]
+                        if source.get("full_content", "").strip()
+                        else ""
                     ),
                 )
                 for source in unique_results

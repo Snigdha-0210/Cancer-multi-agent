@@ -18,7 +18,10 @@ def synthesis_node(state: AgentState) -> AgentState:
 
     faculty_evidence = state.get("faculty_evidence", "")
     faculty_retrieved_chunks = state.get("faculty_retrieved_chunks", [])
-    research_evidence = state.get("research_evidence", "")
+    research_evidence = state.get(
+    "research_synthesis_evidence",
+    state.get("research_evidence", ""),
+)
     emergency_response = state.get("emergency_response", "")
 
     if faculty_retrieved_chunks and faculty_evidence.strip():
@@ -37,11 +40,25 @@ def synthesis_node(state: AgentState) -> AgentState:
             + "\n\n".join(raw_chunk_blocks)
         )
 
+    revision_feedback = ""
+    if (
+        state.get("verification_status") == "FAIL"
+        and state.get("verification_recommended_action") == "REVISE"
+        and state.get("verification")
+    ):
+        revision_feedback = (
+            "Remove or fix any uncited/unsupported statements identified below. "
+            "Ensure every factual sentence retains its exact [FAC_N] or [SOURCE N] marker(s), "
+            "and do not emit uncited introductory summary sentences.\n"
+            f"{state.get('verification', '')}"
+        )
+
     proposed_answer = synthesize_answer(
         question=question,
         faculty_evidence=faculty_evidence,
         research_evidence=research_evidence,
         emergency_evidence=emergency_response,
+        revision_feedback=revision_feedback,
     )
 
     state["proposed_answer"] = proposed_answer

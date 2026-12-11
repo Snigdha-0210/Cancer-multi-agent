@@ -17,6 +17,10 @@ def mock_pass(**kwargs):
 
 def run_test(name, citation_flag, mock_response, expected_status):
     v.verify_answer = lambda **kwargs: mock_response
+    v.validate_final_answer_citations = lambda **kwargs: {
+        "passed": True,
+        "failures": [],
+    }
 
     state = {
         "question": "What are melanoma risk factors?",

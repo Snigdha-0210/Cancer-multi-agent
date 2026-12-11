@@ -5,98 +5,94 @@ from backend.agents import verifier_agent as verifier
 
 
 CLAIM_A = "Melanoma risk increases with ultraviolet exposure."
-CLAIM_B = "People with lighter skin have a higher risk of melanoma."
-CLAIM_C = "A history of melanoma increases future risk."
 
 
 def fake_ollama(system_prompt, user_prompt, output_schema=None):
-    # Main claim-verification call
-    if output_schema is None:
-        if "CLAIMS TO VERIFY:" in user_prompt:
-            if "TEST 1" in user_prompt:
-                response = {
-                    "supported_claims": [
-                        CLAIM_A,
-                        "An unrelated model-generated claim."
-                    ],
-                    "unsupported_or_problematic_claims": [],
-                    "missing_information": [],
-                    "confidence": "HIGH",
-                    "recommended_action": "PASS",
-                }
+    if not isinstance(output_schema, dict):
+        raise AssertionError("Unexpected Ollama call without output schema.")
 
-            elif "TEST 2" in user_prompt:
-                response = {
-                    "supported_claims": [],
-                    "unsupported_or_problematic_claims": [],
-                    "missing_information": [],
-                    "confidence": "HIGH",
-                    "recommended_action": "PASS",
-                }
+    properties = output_schema.get("properties", {})
 
-            elif "TEST 3" in user_prompt:
-                response = {
-                    "supported_claims": [CLAIM_A],
-                    "unsupported_or_problematic_claims": [CLAIM_A],
-                    "missing_information": [],
-                    "confidence": "HIGH",
-                    "recommended_action": "PASS",
-                }
+    # Individual claim-classification call
+    if "classification" in properties:
+        if "TEST 1" in user_prompt:
+            classification = "SUPPORTED"
+        elif "TEST 2" in user_prompt:
+            classification = "UNCERTAIN"
+        elif "TEST 3" in user_prompt:
+            classification = "INVALID_CLASSIFICATION"
+        else:
+            raise AssertionError("Unknown classification test case.")
 
-            else:
-                raise AssertionError("Unknown test case.")
+        return json.dumps({
+            "classification": classification,
+            "reason": "Controlled test classification."
+        })
 
-            return json.dumps(response)
+    # Independent missing-information check
+    if "missing_information" in properties:
+        return json.dumps({
+            "missing_information": []
+        })
 
-    # No omissions should reach the relevance stage.
-    raise AssertionError("Unexpected Ollama relevance call.")
+    raise AssertionError("Unexpected verifier schema.")
 
 
-def run_test(name, marker, answer, expected_supported, expected_unsupported):
+def run_test(
+    name,
+    marker,
+    expected_supported,
+    expected_unsupported,
+    expected_action,
+):
     with patch.object(verifier, "ask_ollama", side_effect=fake_ollama):
         raw_result = verifier.verify_answer(
             question=marker,
-            proposed_answer=answer,
+            proposed_answer=CLAIM_A,
             evidence="Controlled test evidence.",
         )
 
     result = json.loads(raw_result)
 
-    actual_supported = result.get("supported_claims", [])
-    actual_unsupported = result.get("unsupported_or_problematic_claims", [])
-
-    assert actual_supported == expected_supported, (
-        f"{name}: supported mismatch: {actual_supported}"
+    assert result.get("supported_claims", []) == expected_supported, (
+        f"{name}: unexpected supported claims: "
+        f"{result.get('supported_claims')}"
     )
-    assert actual_unsupported == expected_unsupported, (
-        f"{name}: unsupported mismatch: {actual_unsupported}"
+
+    assert result.get("unsupported_or_problematic_claims", []) == expected_unsupported, (
+        f"{name}: unexpected unsupported claims: "
+        f"{result.get('unsupported_or_problematic_claims')}"
+    )
+
+    assert result.get("recommended_action") == expected_action, (
+        f"{name}: unexpected action: {result.get('recommended_action')}"
     )
 
     print(f"PASS: {name}")
 
 
 run_test(
-    "Exact supported claim; unrelated output ignored",
+    "Supported claim is accepted",
     "TEST 1",
-    CLAIM_A,
     [CLAIM_A],
     [],
+    "PASS",
 )
 
 run_test(
-    "Omitted claim fails closed",
+    "Uncertain claim fails closed and requests research",
     "TEST 2",
-    CLAIM_A,
     [],
     [CLAIM_A],
+    "RESEARCH",
 )
 
 run_test(
-    "Conflicting classification fails closed",
+    "Invalid classification fails closed",
     "TEST 3",
-    CLAIM_A,
     [],
-    [CLAIM_A],
+    ["The proposed answer could not be fully verified."],
+    "RESEARCH",
 )
 
 print("\nAll three batch-accounting tests passed.")

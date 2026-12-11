@@ -52,11 +52,30 @@ IMPORTANT RULES:
 11. If the supplied evidence is insufficient, say so.
 
 12. The resulting answer will be passed to a separate
-    Verification Agent. Do not claim that the answer has already
-    been verified.
+    Verification Agent. Do not claim that the answer has
+    already been verified.
 
-13. Include source references so the Verification Agent can trace
-    claims back to evidence.
+13. Preserve citation markers exactly as supplied in the evidence.
+
+14. For current research claims, use the exact [SOURCE N]
+    markers already attached to the corresponding claims in
+    CURRENT RESEARCH EVIDENCE.
+
+15. Never replace [SOURCE N] with a source name, organization,
+    publication date, FDA citation, or any other citation format.
+
+16. Every factual sentence based on current research must retain
+    at least one corresponding [SOURCE N] marker. Never write an
+    uncited introductory or overview summary sentence (such as
+    "In 2026, the FDA approved several new cancer treatments.");
+    begin directly with the cited factual statements.
+
+17. For faculty evidence, preserve the exact [FAC_N] markers.
+    Never invent, renumber, or remove citation markers.
+
+18. If a factual statement cannot be traced to a supplied
+    citation marker, omit it or explicitly state that the
+    evidence is insufficient.
 
 Write a concise, patient-friendly proposed answer.
 
@@ -97,6 +116,7 @@ def synthesize_answer(
     faculty_evidence: str = "",
     research_evidence: str = "",
     emergency_evidence: str = "",
+    revision_feedback: str = "",
 ) -> str:
 
     evidence_sections = []
@@ -109,13 +129,17 @@ def synthesize_answer(
 
     joined_evidence = "\n\n\n".join(evidence_sections) or "NO EVIDENCE SUPPLIED."
 
+    feedback_block = ""
+    if revision_feedback.strip():
+        feedback_block = f"\n\nREVISION FEEDBACK FROM PREVIOUS VERIFICATION (MUST FIX):\n{revision_feedback.strip()}\n"
+
     user_prompt = f"""
 USER QUESTION:
 
 {question}
 
 
-{joined_evidence}
+{joined_evidence}{feedback_block}
 
 
 Using ONLY the evidence above, create a proposed answer to the
@@ -132,6 +156,10 @@ Requirements:
 - When citing a clinical trial from the evidence (such as IGNYTE),
   include its trial design, patient population, disease stage, and
   prior-treatment requirements rather than omitting eligibility details.
+- Always distinguish the total number of patients enrolled in a trial
+  from the smaller population used for efficacy analysis. Attribute
+  response rates and duration-of-response statistics only to the
+  exact population specified in the evidence.
 - Do not add outside medical knowledge (for example, do not insert
   ABCDE mole rules, drug classes, or trial outcomes that are not explicitly
   written in the supplied evidence above).
@@ -142,9 +170,27 @@ Requirements:
 - Do not add sections complaining about unused agents or missing
   external/emergency evidence when those sources were not requested.
 - Do not invent missing information.
-- Do not diagnose or prescribe.
-- Include relevant source names and dates.
+- Do not diagnose or prescribe. 
+- Include relevant source names and dates.  
+- For every factual sentence based on CURRENT RESEARCH EVIDENCE,
+  preserve the exact [SOURCE N] marker(s) attached to the
+  corresponding claim.
+- Never replace [SOURCE N] markers with source names,
+  organizations, dates, URLs, or another citation format.
+- For every factual sentence based on FACULTY EVIDENCE,
+  preserve the exact [FAC_N] marker(s). Never invent,
+  renumber, or remove citation markers.
 - If the evidence is insufficient or conflicting, say so concisely.
+- Preserve the research evidence's explicit CURRENTNESS status
+  and relevant UNCERTAINTIES in the proposed answer.
+- If CURRENTNESS is POSSIBLY_CURRENT, do not describe the identified
+  treatment or approval as definitively the latest. Briefly explain
+  that the available evidence does not establish that no newer
+  relevant approval or development exists.
+- If CURRENTNESS is OUTDATED or UNKNOWN, do not present the
+  research evidence as establishing the latest current treatment.
+- Do not omit a material uncertainty merely because the individual
+  claims in the evidence are supported.
 """
 
     try:

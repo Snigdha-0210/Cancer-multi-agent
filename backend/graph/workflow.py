@@ -97,6 +97,15 @@ def route_after_verification(state: AgentState) -> str:
     ):
         return "retry_research"
 
+    # Synthesis revision is retried when verification asks for REVISE
+    # (e.g., citation formatting/grounding fix) within attempt limit.
+    if (
+        verification_status == "FAIL"
+        and recommended_action == "REVISE"
+        and attempts < MAX_VERIFICATION_ATTEMPTS
+    ):
+        return "retry_synthesis"
+
     return "verification_failed"
 
 
@@ -225,6 +234,7 @@ def build_workflow():
         {
             "final": "final",
             "retry_research": "research",
+            "retry_synthesis": "synthesis",
             "verification_failed": "final",
         },
     )

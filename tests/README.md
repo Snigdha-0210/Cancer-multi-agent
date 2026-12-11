@@ -22,4 +22,9 @@ This directory is reserved for automated end-to-end evaluation, unit tests, and 
 - `test_positive_verification.py`: Live Ollama verification test for grounded 2026 FDA accelerated approval claims.
 - `test_qwen_melanoma.py`: Live `qwen3:8b` verification test for 7 melanoma risk-factor claims.
 - `test_qwen_verification.py`: Live `qwen3:8b` positive and negative generalization tests on FDA approval claims.
+- `tests/eval_citations.py`: Automated Phase 6 PMID/NCT citation verification suite (offline unit tests + `--live` NCBI/ClinicalTrials.gov checks) and benchmark integrity validator.
+- `tests/test_final_citation_validation.py`: Unit & integration tests for `validate_combined_faculty_support`, `validate_final_answer_citations`, and `verification_node` gating.
+- `tests/test_multi_topic_retrieval.py`: Tests multi-topic query decomposition and interleaved deduplicated retrieval.
+- `tests/test_citation_heading_handling.py`: Tests bold Markdown heading isolation in `validate_citation_support`.
+- `tests/test_generation_context_sanitization.py`, `tests/test_fda_disease_filtering.py`, `tests/test_research_retry_queries.py`, `tests/test_research_source_handoff.py`: Unit tests for RAG sanitization and research source filtering/handoff.
 - `test_qwen_real_rag.py`: Live `qwen3:8b` mixed-claims verification test against 10 real retrieved Faculty RAG chunks.

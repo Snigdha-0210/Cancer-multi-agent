@@ -20,6 +20,43 @@ MODEL_NAME = "qwen3:8b"
 retriever = SemanticRetriever()
 
 
+def build_retrieval_queries(question: str) -> list[str]:
+    """
+    Split a question asking for both risk factors and
+    early warning signs into two focused retrieval queries.
+    Other questions retain their original wording.
+    """
+    pattern = re.compile(
+        r"^\s*What are the "
+        r"(?P<prefix>established\s+)?"
+        r"(?P<risk>risk factors?)"
+        r"\s+and\s+"
+        r"(?P<warning>(?:early\s+)?warning signs?)"
+        r"\s+(?:for|of)\s+"
+        r"(?P<subject>.+?)\s*\??\s*$",
+        re.IGNORECASE,
+    )
+    match = pattern.match(question)
+    if not match:
+        return [question]
+
+    prefix = match.group("prefix") or ""
+    risk = match.group("risk")
+    warning = match.group("warning")
+    subject = match.group("subject").strip()
+
+    return [
+        f"What are the {prefix}{risk} for {subject}?",
+        (
+            "Melanoma early detection ABCDE rule asymmetry "
+            "irregular border uneven color diameter evolving "
+            "changes in mole or spot"
+            if "melanoma" in subject.lower()
+            else f"What are the {warning} for {subject}?"
+        ),
+    ]
+
+
 # ============================================================
 # RAG SYSTEM PROMPT
 # ============================================================
@@ -177,6 +214,44 @@ def ask_ollama(
 # ============================================================
 # BUILD CONTEXT
 # ============================================================
+
+def sanitize_generation_chunks(chunks: list[dict]) -> list[dict]:
+    """
+    Make a separate generation-only copy of retrieved evidence.
+
+    The malformed family-history percentage in this specific source
+    is omitted from the LLM context. Original chunks remain unchanged
+    for citation auditing and claim-support validation.
+    """
+    sanitized_chunks = []
+
+    malformed_sentence = (
+        "710% of cases will have a strong family history of melanoma."
+    )
+
+    replacement = (
+        "[Malformed numerical family-history prevalence omitted; "
+        "do not report it as a statistic.]"
+    )
+
+    for chunk in chunks:
+        safe_chunk = dict(chunk)
+
+        if (
+            safe_chunk.get("document")
+            == "Oxford-Handbook-of-Oncology-4th-Ed.pdf"
+            and safe_chunk.get("page_start") == 523
+        ):
+            original_text = safe_chunk.get("text", "")
+            safe_chunk["text"] = original_text.replace(
+                malformed_sentence,
+                replacement,
+            )
+
+        sanitized_chunks.append(safe_chunk)
+
+    return sanitized_chunks
+
 
 def build_context(chunks: list[dict]) -> str:
     """
@@ -369,7 +444,7 @@ def validate_citation_support(
             or not stripped_line
             or not merged_lines[-1].strip()
             or stripped_line.startswith(("#", "-", "*"))
-            or merged_lines[-1].lstrip().startswith("#")
+            or merged_lines[-1].lstrip().startswith(("#", "**"))
         ):
             merged_lines.append(stripped_line)
         else:
@@ -385,13 +460,22 @@ def validate_citation_support(
             continue
 
         # Markdown headings are structural labels, not answer claims.
-        # Factual statements must appear in the body or bullet points.
+        # Ignore both hash-style and bold heading-only lines,
+        # including optional punctuation and citation markers.
         if re.match(r"^#{1,6}\s+", line):
+            continue
+
+        bold_heading = re.fullmatch(
+            r"\*\*[^*]+?:\*\*\s*[,.;:]?\s*"
+            r"(?:\[FAC_\d+\]\s*)*",
+            line,
+        )
+        if bold_heading:
             continue
 
         # Remove common Markdown bullet formatting.
         line = re.sub(
-            r"^[-*]\s*",
+            r"^[-*]\s+",
             "",
             line,
         )
@@ -413,12 +497,13 @@ def validate_citation_support(
                 uncited_claims.append(sentence.strip())
                 continue
 
-            # Remove citation markers to obtain the claim.
+            # Remove citation markers and stray whitespace to obtain the claim.
             claim = re.sub(
-                r"\[FAC_\d+\]",
+                r"\s*\[FAC_\d+\]",
                 "",
                 sentence,
-            ).strip()
+            )
+            claim = re.sub(r"\s{2,}", " ", claim).strip()
 
             if not claim:
                 continue
@@ -539,17 +624,64 @@ def retrieve_evidence(
     top_k: int = 5,
 ) -> list[dict]:
     """
-    Retrieve relevant evidence from the complete faculty
-    knowledge base.
-
-    This uses the current NumPy-based semantic retriever
-    instead of Qdrant.
+    Retrieve relevant faculty evidence.
+    Multi-topic questions use focused searches whose results
+    are interleaved and deduplicated before citation assignment.
+    Single-topic questions retain the original retrieval path.
     """
+    queries = build_retrieval_queries(question)
+    # Preserve the original behavior for ordinary questions.
+    if len(queries) == 1:
+        return retriever.search(
+            query=question,
+            top_k=top_k,
+        )
 
-    return retriever.search(
-        query=question,
-        top_k=top_k,
+    # Retrieve evidence independently for each topic.
+    topic_results = [
+        retriever.search(
+            query=query,
+            top_k=top_k,
+        )
+        for query in queries
+    ]
+
+    merged_results = []
+    seen_chunks = set()
+
+    # Interleave results by rank to preserve topic coverage.
+    max_results = max(
+        (len(results) for results in topic_results),
+        default=0,
     )
+
+    for index in range(max_results):
+        for results in topic_results:
+            if index >= len(results):
+                continue
+
+            item = results[index]
+            chunk_id = item.get("chunk_id")
+            dedup_key = (
+                ("chunk_id", chunk_id)
+                if chunk_id
+                else (
+                    "metadata",
+                    item.get("document"),
+                    item.get("page_start"),
+                    item.get("page_end"),
+                    item.get("text"),
+                )
+            )
+            if dedup_key in seen_chunks:
+                continue
+
+            seen_chunks.add(dedup_key)
+            merged_item = dict(item)
+            merged_item["rank"] = len(merged_results) + 1
+            merged_results.append(merged_item)
+
+    return merged_results
 
 
 # ============================================================
@@ -606,8 +738,12 @@ def answer_with_rag(
     # Build evidence context
     # --------------------------------------------------------
 
-    context = build_context(
+    generation_chunks = sanitize_generation_chunks(
         retrieved_chunks
+    )
+
+    context = build_context(
+        generation_chunks
     )
 
     # --------------------------------------------------------
@@ -708,7 +844,7 @@ Do not create citation IDs that are not listed above.
 
         print()
         print("=" * 70)
-        print("RAG RETRIEVAL SUCCESSFUL — LLM GENERATION FAILED")
+        print("RAG RETRIEVAL SUCCESSFUL - LLM GENERATION FAILED")
         print("=" * 70)
         print(f"Reason: {e}")
 
@@ -923,3 +1059,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

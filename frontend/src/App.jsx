@@ -64,6 +64,8 @@ export default function App() {
       role: 'assistant',
       question: response.question || fallbackQuestion,
       answer: response.answer,
+      research_currentness: response.research_currentness || '',
+      research_uncertainties: response.research_uncertainties || [],
       verification_status: response.verification_status || 'UNKNOWN',
       sources: response.sources || [],
       agents_used: response.agents_used || [],

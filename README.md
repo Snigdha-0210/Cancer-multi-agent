@@ -867,9 +867,9 @@ npm run dev
   - [x] Real-time multi-agent pipeline activity visualizer (`AgentActivity.jsx`).
   - [x] Verification audit badge & confidence drawer (`VerificationBadge.jsx`, `SourcesPanel.jsx`).
   - [x] Dual-mode FastAPI backend (`backend/main.py` with mock & live support).
-- [ ] **Phase 6: Large-Scale Grounded Benchmark Suite**
-  - [ ] 1,000+ grounded clinical QA evaluation benchmark dataset.
-  - [ ] Automated NCBI PMID citation validator test suite.
+- [x] **Phase 6: Large-Scale Grounded Benchmark Suite**
+  - [x] 1,000+ grounded clinical QA evaluation benchmark dataset (`backend/evaluation/build_benchmarks.py`, `data/benchmarks/grounded_qa_1000.json`, `data/benchmarks/synthetic_cases.json`).
+  - [x] Automated NCBI PMID & NCT citation validator test suite (`tests/eval_citations.py`).
 
 ---
 

@@ -82,6 +82,7 @@ def mock_verification(state: AgentState) -> AgentState:
     # First verification deliberately FAILS.
     if verification_calls == 1:
         state["verification_status"] = "FAIL"
+        state["verification_recommended_action"] = "RESEARCH"
 
         state["verification"] = (
             "VERDICT: FAIL\n"
@@ -91,6 +92,7 @@ def mock_verification(state: AgentState) -> AgentState:
     # Second verification succeeds.
     else:
         state["verification_status"] = "PASS"
+        state["verification_recommended_action"] = "PASS"
 
         state["verification"] = (
             "VERDICT: PASS\n"

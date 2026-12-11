@@ -1,7 +1,285 @@
 import json
+import re
 
-from backend.agents.verifier_agent import verify_answer
+from backend.agents.verifier_agent import extract_claims, verify_answer
+from backend.agents.research_agent import verify_claim_support
+from backend.rag.rag_agent import (
+    validate_faculty_citations,
+    validate_citation_support,
+)
 from backend.graph.state import AgentState
+
+
+def validate_combined_faculty_support(
+    faculty_claims: list[str],
+    faculty_chunks: list[dict],
+) -> dict:
+    """
+    Validate each final faculty claim against all faculty sources
+    cited by that claim together.
+    Original FAC citation IDs are resolved before combining evidence.
+    The existing RAG citation validator is reused with a temporary
+    single-source view, leaving the original RAG workflow unchanged.
+    """
+    source_map = {
+        f"FAC_{index}": chunk
+        for index, chunk in enumerate(faculty_chunks, start=1)
+    }
+
+    combined_results = []
+    uncited_claims = []
+
+    for claim in faculty_claims:
+        citation_ids = list(dict.fromkeys(
+            re.findall(r"\[(FAC_\d+)\]", claim)
+        ))
+        if not citation_ids:
+            uncited_claims.append(claim)
+            continue
+
+        cited_pairs = [
+            (cid, source_map[cid])
+            for cid in citation_ids
+            if cid in source_map
+        ]
+        if not cited_pairs:
+            continue
+
+        clean_claim = re.sub(r"\s*\[FAC_\d+\]", "", claim)
+        clean_claim = re.sub(r"\s{2,}", " ", clean_claim).strip()
+        if not clean_claim:
+            continue
+
+        combined_text = "\n\n".join(
+            f"[{cid}] {chunk.get('text', '').strip()}"
+            for cid, chunk in cited_pairs
+            if chunk.get("text", "").strip()
+        )
+        first_chunk = cited_pairs[0][1]
+        combined_chunk = {
+            "text": combined_text,
+            "document": ", ".join(
+                dict.fromkeys(
+                    chunk.get("document", "Unknown document")
+                    for _, chunk in cited_pairs
+                )
+            ),
+            "page_start": first_chunk.get("page_start", "Unknown"),
+            "page_end": first_chunk.get(
+                "page_end",
+                first_chunk.get("page_start", "Unknown"),
+            ),
+        }
+
+        support_result = validate_citation_support(
+            f"{clean_claim} [FAC_1]",
+            [combined_chunk],
+        )
+        uncited_claims.extend(support_result.get("uncited_claims", []))
+        for item in support_result.get("results", []):
+            updated_item = dict(item)
+            updated_item["citation_id"] = ", ".join(
+                cid for cid, _ in cited_pairs
+            )
+            combined_results.append(updated_item)
+
+    return {
+        "results": combined_results,
+        "uncited_claims": uncited_claims,
+        "supported": [
+            item
+            for item in combined_results
+            if item.get("status") == "SUPPORTED"
+        ],
+        "not_supported": [
+            item
+            for item in combined_results
+            if item.get("status") == "NOT_SUPPORTED"
+        ],
+        "uncertain": [
+            item
+            for item in combined_results
+            if item.get("status") == "UNCERTAIN"
+        ],
+    }
+
+
+def is_evidence_limitation_caveat(claim: str) -> bool:
+    """
+    Return True only for meta-statements that explicitly state the limits,
+    currentness uncertainty, or insufficiency of the supplied evidence without
+    asserting new clinical facts.
+    """
+    normalized = re.sub(r"\s+", " ", claim).strip().lower()
+    if not normalized:
+        return False
+    return bool(
+        re.search(
+            r"\b(?:the\s+)?(?:available|provided|supplied|retrieved|faculty|current)\s+"
+            r"(?:evidence|sources?|material|information)\s+"
+            r"(?:does not|do not|cannot|did not|may not|is not|are not|"
+            r"is|are|may be|remain(?:s)?)\s+"
+            r"(?:establish|confirm|prove|determine|guarantee|cover|"
+            r"contain|include|specify|provide|sufficient|insufficient|"
+            r"incomplete|outdated|limited|unknown|conflicting)\b",
+            normalized,
+        )
+    )
+
+
+def validate_final_answer_citations(
+    answer: str,
+    faculty_chunks: list[dict],
+    research_sources: list[dict],
+) -> dict:
+    """
+    Independently validate citations in the final synthesized answer.
+    Faculty and research citations are checked separately.
+    Every extracted factual claim must contain at least one
+    recognized citation namespace.
+    """
+    try:
+        extracted = json.loads(extract_claims(answer))
+    except (json.JSONDecodeError, TypeError, ValueError):
+        return {
+            "passed": False,
+            "reason": "Claim extraction returned invalid JSON.",
+            "failures": ["Claim extraction returned invalid JSON."],
+            "uncited_claims": [],
+            "faculty_validation": {"valid_ids": [], "invalid_ids": []},
+            "faculty_support": {"uncited_claims": [], "not_supported": [], "uncertain": []},
+            "research_results": [],
+        }
+
+    claims = extracted.get("claims", [])
+    if not isinstance(claims, list):
+        return {
+            "passed": False,
+            "reason": "Claim extraction returned an invalid structure.",
+            "failures": ["Claim extraction returned an invalid structure."],
+            "uncited_claims": [],
+            "faculty_validation": {"valid_ids": [], "invalid_ids": []},
+            "faculty_support": {"uncited_claims": [], "not_supported": [], "uncertain": []},
+            "research_results": [],
+        }
+
+    faculty_claims = []
+    research_claims = []
+    uncited_claims = []
+    caveat_claims = []
+
+    for claim in claims:
+        if not isinstance(claim, str):
+            continue
+        # Normalize grouped faculty citations into individual citations.
+        # Example: [FAC_1, FAC_5] becomes [FAC_1] [FAC_5].
+        # Each citation will still be validated independently.
+        claim = re.sub(
+            r"\[\s*(FAC_\d+(?:\s*,\s*FAC_\d+)*)\s*\]",
+            lambda match: " ".join(
+                f"[{citation}]"
+                for citation in re.findall(
+                    r"FAC_\d+",
+                    match.group(1),
+                )
+            ),
+            claim,
+        )
+        has_faculty = bool(
+            re.search(r"\[FAC_\d+\]", claim)
+        )
+        has_research = bool(
+            re.search(r"\[SOURCE\s+\d+\]", claim, re.IGNORECASE)
+        )
+        if not has_faculty and not has_research:
+            if is_evidence_limitation_caveat(claim):
+                caveat_claims.append(claim)
+            else:
+                uncited_claims.append(claim)
+            continue
+        if has_faculty:
+            # Strip research tags so validate_citation_support does not treat them as uncited sentences.
+            faculty_only = re.sub(
+                r"\s*\[SOURCE\s+\d+\]",
+                "",
+                claim,
+                flags=re.IGNORECASE,
+            ).strip()
+            faculty_claims.append(faculty_only)
+        if has_research:
+            research_claims.append(claim)
+
+    faculty_answer = "\n".join(faculty_claims)
+    faculty_validation = (
+        validate_faculty_citations(faculty_answer, faculty_chunks)
+        if faculty_claims
+        else {"valid_ids": [], "invalid_ids": [], "cited_sources": []}
+    )
+    faculty_invalid_ids = faculty_validation.get("invalid_ids", [])
+    faculty_support = (
+        validate_combined_faculty_support(
+            faculty_claims,
+            faculty_chunks,
+        )
+        if faculty_claims and not faculty_invalid_ids
+        else {
+            "results": [],
+            "uncited_claims": [],
+            "supported": [],
+            "not_supported": [],
+            "uncertain": [],
+        }
+    )
+
+    research_results = []
+    for claim in research_claims:
+        supported, reason = verify_claim_support(claim, research_sources)
+        research_results.append({
+            "claim": claim,
+            "supported": bool(supported),
+            "reason": reason,
+        })
+
+    faculty_uncited = faculty_support.get("uncited_claims", [])
+    faculty_not_supported = faculty_support.get("not_supported", [])
+    faculty_uncertain = faculty_support.get("uncertain", [])
+    research_failed = [item for item in research_results if not item["supported"]]
+
+    passed = (
+        bool(claims)
+        and (bool(faculty_claims) or bool(research_claims))
+        and not uncited_claims
+        and not faculty_invalid_ids
+        and not faculty_uncited
+        and not faculty_not_supported
+        and not faculty_uncertain
+        and not research_failed
+        and (not faculty_claims or bool(faculty_validation.get("valid_ids")))
+    )
+
+    failure_reasons = []
+    if not claims:
+        failure_reasons.append("No factual claims were extracted from the answer.")
+    elif not faculty_claims and not research_claims and not uncited_claims:
+        failure_reasons.append("Answer contains no cited clinical claims.")
+    if uncited_claims:
+        failure_reasons.append("One or more claims have no recognized citation.")
+    if faculty_invalid_ids:
+        failure_reasons.append(f"Invalid faculty citation IDs: {faculty_invalid_ids}")
+    if faculty_uncited or faculty_not_supported or faculty_uncertain:
+        failure_reasons.append("Faculty citation support validation failed.")
+    if research_failed:
+        failure_reasons.append("One or more research claims failed source support verification.")
+
+    return {
+        "passed": passed,
+        "reason": "All cited claims are supported." if passed else " ".join(failure_reasons),
+        "failures": failure_reasons,
+        "uncited_claims": uncited_claims,
+        "faculty_validation": faculty_validation,
+        "faculty_support": faculty_support,
+        "research_results": research_results,
+    }
 
 
 def build_verification_evidence(state: AgentState) -> str:
@@ -141,6 +419,47 @@ def verification_node(state: AgentState) -> AgentState:
         ).strip().upper()
 
         if verdict == "PASS":
+            # Validate citations in the final synthesized answer.
+            # Emergency responses retain their existing safety handling.
+            if not state.get("emergency_response"):
+                final_citation_validation = validate_final_answer_citations(
+                    answer=proposed_answer,
+                    faculty_chunks=state.get("faculty_retrieved_chunks", []),
+                    research_sources=state.get("research_sources", []),
+                )
+                if not final_citation_validation.get("passed", False):
+                    verification_data["verdict"] = "FAIL"
+                    verification_data["confidence"] = "LOW"
+                    verification_data["recommended_action"] = "REVISE"
+
+                    unsupported = verification_data.get(
+                        "unsupported_or_problematic_claims",
+                        [],
+                    )
+                    if not isinstance(unsupported, list):
+                        unsupported = []
+
+                    failures = final_citation_validation.get(
+                        "failures",
+                        ["Final answer citation validation failed."],
+                    )
+                    unsupported.extend(
+                        f"Final citation validation: {failure}"
+                        for failure in failures
+                    )
+                    verification_data[
+                        "unsupported_or_problematic_claims"
+                    ] = unsupported
+
+                    state["verification"] = json.dumps(
+                        verification_data,
+                        indent=2,
+                    )
+                    state["verification_status"] = "FAIL"
+                    state["verification_recommended_action"] = "REVISE"
+                    state["verification_confidence"] = "LOW"
+                    return state
+
             faculty_evidence = state.get("faculty_evidence", "")
             faculty_citations_passed = state.get(
                 "faculty_citation_validation_passed",

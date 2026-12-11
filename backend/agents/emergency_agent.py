@@ -1,3 +1,4 @@
+
 from pydantic import BaseModel
 
 from backend.safety.emergency_rules import detect_emergency_keywords

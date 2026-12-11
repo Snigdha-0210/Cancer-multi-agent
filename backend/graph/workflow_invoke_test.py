@@ -19,13 +19,19 @@ def run_test(question: str):
     }
 
     result = graph.invoke(initial_state)
-
+    print("PROPOSED ANSWER BEFORE FINAL VALIDATION:")
+    print(result.get("proposed_answer"))
+    print()
     print("FINAL ANSWER:")
     print(result.get("final_answer"))
     print()
 
     print("VERIFICATION STATUS:")
     print(result.get("verification_status"))
+    print()
+
+    print("VERIFICATION DETAILS:")
+    print(result.get("verification"))
     print()
 
     print("VERIFICATION ATTEMPTS:")

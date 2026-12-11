@@ -49,7 +49,13 @@ def run_test(question: str):
     print("RESEARCH EVIDENCE:")
     print(result.get("research_evidence", "[none]"))
     print()
+    print("RESEARCH CURRENTNESS:")
+    print(result.get("research_currentness", "[none]"))
+    print()
 
+    print("RESEARCH UNCERTAINTIES:")
+    print(result.get("research_uncertainties", []))
+    print()
     print("EMERGENCY RESPONSE:")
     print(result.get("emergency_response", "[none]"))
     print()

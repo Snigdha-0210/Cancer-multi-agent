@@ -50,30 +50,49 @@ def validate_combined_faculty_support(
         if not clean_claim:
             continue
 
-        combined_text = "\n\n".join(
-            f"[{cid}] {chunk.get('text', '').strip()}"
-            for cid, chunk in cited_pairs
-            if chunk.get("text", "").strip()
-        )
-        first_chunk = cited_pairs[0][1]
-        combined_chunk = {
-            "text": combined_text,
-            "document": ", ".join(
-                dict.fromkeys(
-                    chunk.get("document", "Unknown document")
-                    for _, chunk in cited_pairs
-                )
-            ),
-            "page_start": first_chunk.get("page_start", "Unknown"),
-            "page_end": first_chunk.get(
-                "page_end",
-                first_chunk.get("page_start", "Unknown"),
-            ),
-        }
+        sub_sentences = [
+            s.strip()
+            for s in re.split(
+                r'(?<!\bU\.S)(?<!\bDr)(?<!\be\.g)(?<!\bi\.e)(?<!\bvs)(?<!\bno)(?<!\bfig)(?<=[.!?])\s+(?=[A-Z0-9*("\'“])',
+                clean_claim,
+            )
+            if s.strip()
+        ]
+        if len(sub_sentences) <= 1:
+            claim_for_validation = f"{clean_claim} [FAC_1]"
+        else:
+            claim_for_validation = " ".join(
+                f"{s} [FAC_1]" for s in sub_sentences
+            )
+
+        if len(cited_pairs) == 1:
+            validation_chunks = [cited_pairs[0][1]]
+        else:
+            combined_text = "\n\n".join(
+                f"[{cid}] {chunk.get('text', '').strip()}"
+                for cid, chunk in cited_pairs
+                if chunk.get("text", "").strip()
+            )
+            first_chunk = cited_pairs[0][1]
+            combined_chunk = {
+                "text": combined_text,
+                "document": ", ".join(
+                    dict.fromkeys(
+                        chunk.get("document", "Unknown document")
+                        for _, chunk in cited_pairs
+                    )
+                ),
+                "page_start": first_chunk.get("page_start", "Unknown"),
+                "page_end": first_chunk.get(
+                    "page_end",
+                    first_chunk.get("page_start", "Unknown"),
+                ),
+            }
+            validation_chunks = [combined_chunk]
 
         support_result = validate_citation_support(
-            f"{clean_claim} [FAC_1]",
-            [combined_chunk],
+            claim_for_validation,
+            validation_chunks,
         )
         uncited_claims.extend(support_result.get("uncited_claims", []))
         for item in support_result.get("results", []):
@@ -427,6 +446,13 @@ def verification_node(state: AgentState) -> AgentState:
                     faculty_chunks=state.get("faculty_retrieved_chunks", []),
                     research_sources=state.get("research_sources", []),
                 )
+                print("\n=== FINAL CITATION VALIDATION DEBUG ===")
+                print(json.dumps(
+                    final_citation_validation,
+                    indent=2,
+                    default=str,
+                ))
+                print("=== END FINAL CITATION VALIDATION DEBUG ===\n")
                 if not final_citation_validation.get("passed", False):
                     verification_data["verdict"] = "FAIL"
                     verification_data["confidence"] = "LOW"

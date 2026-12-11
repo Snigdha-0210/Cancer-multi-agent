@@ -93,7 +93,7 @@ def ask_ollama(system_prompt: str, user_prompt: str) -> str:
         **({"think": False} if "qwen3" in MODEL_NAME.lower() else {}),
         "options": {
             "temperature": 0.1,
-            "num_ctx": 8192,
+            "num_ctx": 12288,
             "num_predict": 1200,
         },
     }
@@ -165,21 +165,28 @@ Requirements:
   written in the supplied evidence above).
 - If part of the user's question is not covered by the supplied evidence,
   explicitly state which part is not covered rather than filling it in from memory.
-- Keep the answer concise (4 to 8 clear factual sentences) so every claim
+- Keep the answer concise (4 to 10 clear factual sentences) so every claim
   can be strictly traced to the supplied evidence.
 - Do not add sections complaining about unused agents or missing
   external/emergency evidence when those sources were not requested.
 - Do not invent missing information.
 - Do not diagnose or prescribe. 
-- Include relevant source names and dates.  
+- Include relevant source names and dates only inside cited sentences or
+  keep inline [SOURCE N] / [FAC_N] markers as the sole citations. Never add
+  uncited trailing wrap-up or source-attribution sentences (such as
+  "These subtypes guide treatment decisions..." or "These findings are based
+  on the faculty evidence from ... .pdf").
 - For every factual sentence based on CURRENT RESEARCH EVIDENCE,
   preserve the exact [SOURCE N] marker(s) attached to the
   corresponding claim.
 - Never replace [SOURCE N] markers with source names,
   organizations, dates, URLs, or another citation format.
 - For every factual sentence based on FACULTY EVIDENCE,
-  preserve the exact [FAC_N] marker(s). Never invent,
-  renumber, or remove citation markers.
+  preserve the exact [FAC_N] marker(s) and stay faithful to the cited
+  source's clinical wording. Never invent, renumber, or remove citation
+  markers. If one sentence combines details from two sources, keep ALL
+  corresponding citation markers (for example [FAC_4] [FAC_5]); otherwise
+  keep each source's facts in separate cited sentences.
 - If the evidence is insufficient or conflicting, say so concisely.
 - Preserve the research evidence's explicit CURRENTNESS status
   and relevant UNCERTAINTIES in the proposed answer.

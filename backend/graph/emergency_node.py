@@ -16,7 +16,10 @@ def emergency_node(state: AgentState) -> AgentState:
     if not question.strip():
         raise ValueError("Question cannot be empty.")
 
-    result = handle_emergency(question)
+    route = state.get("route", {})
+    router_flagged = bool(isinstance(route, dict) and route.get("emergency", False))
+
+    result = handle_emergency(question, router_flagged=router_flagged)
 
     state["emergency_response"] = result.response
     state["emergency_type"] = result.emergency_type

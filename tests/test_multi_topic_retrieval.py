@@ -150,3 +150,18 @@ def test_combined_question_without_early_uses_focused_melanoma_warning_query():
             "changes in mole or spot"
         ),
     ]
+
+
+def test_comparison_question_creates_focused_queries():
+    question = (
+        "What are the differences between CT, MRI, PET, and "
+        "ultrasound in cancer diagnosis?"
+    )
+    queries = build_retrieval_queries(question)
+    assert queries == [
+        "CT in cancer diagnosis",
+        "MRI in cancer diagnosis",
+        "PET in cancer diagnosis",
+        "ultrasound in cancer diagnosis",
+        question,
+    ]

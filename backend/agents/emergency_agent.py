@@ -171,11 +171,25 @@ def generate_emergency_response(
     )
 
 
-def handle_emergency(question: str) -> EmergencyResponse:
+def handle_emergency(
+    question: str,
+    router_flagged: bool = False,
+) -> EmergencyResponse:
 
     detection = detect_emergency_keywords(question)
 
     if not detection["emergency"]:
+        if router_flagged:
+            return generate_emergency_response(
+                question=question,
+                detection={
+                    "emergency": True,
+                    "self_harm": False,
+                    "medical_emergency": True,
+                    "matched_patterns": ["router_flagged"],
+                },
+            )
+
         return EmergencyResponse(
             emergency=False,
             emergency_type="none",

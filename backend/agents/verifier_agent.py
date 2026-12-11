@@ -385,9 +385,9 @@ def extract_claims(proposed_answer: str) -> str:
         ):
             continue
 
-        # Remove common bullet and numbered-list markers.
+        # Remove common bullet and numbered-list markers without stripping **bold**.
         line = re.sub(
-            r"^\s*(?:[-*•]|\d+[.)])\s*",
+            r"^\s*(?:[-*•]|\d+[.)])\s+",
             "",
             line,
         ).strip()
@@ -399,12 +399,21 @@ def extract_claims(proposed_answer: str) -> str:
         ):
             continue
 
-        # Ignore PDF filenames and page references in source lists.
-        if ".pdf" in line.lower() or re.search(
-            r"\bpages?\s+\d",
-            line,
-            re.IGNORECASE,
-        ):
+        # Ignore standalone source-list entries that have no inline citation
+        # (do not drop an entire multi-sentence paragraph merely because a trailing
+        # sentence or attribution mentions a PDF filename).
+        is_pure_source_entry = bool(
+            (
+                re.match(r"^\[?(?:FAC_\d+|SOURCE\s+\d+)\]?\s+", line, re.IGNORECASE)
+                and (".pdf" in line.lower() or re.search(r"\bpages?\s+\d", line, re.IGNORECASE))
+            )
+            or (
+                "[FAC_" not in line
+                and "[SOURCE " not in line.upper()
+                and (".pdf" in line.lower() or re.search(r"\bpages?\s+\d", line, re.IGNORECASE))
+            )
+        )
+        if is_pure_source_entry:
             continue
 
         if not line:
@@ -413,12 +422,18 @@ def extract_claims(proposed_answer: str) -> str:
         # Split ordinary paragraphs into individual sentences without
         # breaking common abbreviations such as "U.S.", "e.g.", "i.e.", "Dr.", "vs.".
         sentences = re.split(
-            r'(?<!\bU\.S)(?<!\bDr)(?<!\be\.g)(?<!\bi\.e)(?<!\bvs)(?<!\bno)(?<!\bfig)(?<=[.!?])\s+(?=[A-Z0-9])',
+            r'(?<!\bU\.S)(?<!\bDr)(?<!\be\.g)(?<!\bi\.e)(?<!\bvs)(?<!\bno)(?<!\bfig)(?<=[.!?])\s+(?=[A-Z0-9*("\'“])',
             line,
         )
 
         for sentence in sentences:
             sentence = sentence.strip()
+            if (
+                ".pdf" in sentence.lower()
+                and "[FAC_" not in sentence
+                and "[SOURCE " not in sentence.upper()
+            ):
+                continue
 
             if len(sentence) > 15:
                 claims.append(sentence)

@@ -404,3 +404,110 @@ def test_caveat_only_without_any_cited_claim_fails(monkeypatch):
     )
 
     assert result["passed"] is False
+
+
+def test_multi_sentence_claim_preserves_citation_on_every_sentence(monkeypatch):
+    captured = {}
+
+    def fake_validate_citation_support(answer, chunks):
+        captured["answer"] = answer
+        return {
+            "results": [
+                {
+                    "claim": answer,
+                    "citation_id": "FAC_1",
+                    "status": "SUPPORTED",
+                    "document": "subtypes.pdf",
+                    "page_start": 93,
+                    "page_end": 93,
+                }
+            ],
+            "uncited_claims": [],
+            "supported": [],
+            "not_supported": [],
+            "uncertain": [],
+        }
+
+    monkeypatch.setattr(
+        verification_module,
+        "validate_citation_support",
+        fake_validate_citation_support,
+    )
+
+    verification_module.validate_combined_faculty_support(
+        faculty_claims=[
+            "Subtypes depend on receptor status. "
+            "**Luminal A** is ER positive [FAC_1]. "
+            "**Basal-like** is triple negative [FAC_1]."
+        ],
+        faculty_chunks=[
+            {
+                "text": "Luminal A is ER positive. Basal-like is triple negative.",
+                "document": "subtypes.pdf",
+                "page_start": 93,
+                "page_end": 93,
+            }
+        ],
+    )
+
+    assert captured["answer"].count("[FAC_1]") == 3
+
+
+def test_extract_claims_preserves_bold_sentences_and_skips_pdf_note():
+    from backend.agents.verifier_agent import extract_claims
+
+    text = (
+        "**Luminal A** is ER positive and HER2 negative [FAC_5]. "
+        "**HER2 positive** is ER negative and HER2 positive [FAC_5]. "
+        "These findings are from source_doc.pdf (Pages 93-93)."
+    )
+    parsed = json.loads(extract_claims(text))
+    claims = parsed["claims"]
+    assert len(claims) == 2
+    assert claims[0].startswith("**Luminal A**")
+    assert claims[1].startswith("**HER2 positive**")
+
+
+def test_prune_uncited_synthesis_filler_keeps_cited_and_caveat_only():
+    from backend.graph.synthesis_node import prune_uncited_synthesis_filler
+
+    raw = (
+        "CT, MRI, PET, and ultrasound each play important roles. "
+        "MRI provides better detail on tumor extent [FAC_1]. "
+        "The available evidence does not establish that no newer relevant approval exists."
+    )
+    cleaned = prune_uncited_synthesis_filler(raw)
+    assert "each play important roles" not in cleaned
+    assert "[FAC_1]" in cleaned
+    assert "does not establish" in cleaned
+
+    uncited_only = "Vitamin C cures cancer."
+    assert prune_uncited_synthesis_filler(uncited_only) == uncited_only
+
+
+def test_synthesis_node_preserves_verified_faculty_answer_without_rewrite(monkeypatch):
+    from backend.graph import synthesis_node as synthesis_node_module
+
+    called = []
+    monkeypatch.setattr(
+        synthesis_node_module,
+        "synthesize_answer",
+        lambda **kwargs: called.append(kwargs) or "should not run",
+    )
+
+    state = {
+        "question": "What are the differences between CT and MRI?",
+        "faculty_evidence": (
+            "- CT uses x-rays [FAC_1].\n"
+            "- MRI uses magnets [FAC_2].\n\n"
+            "Sources:\n- [FAC_1] doc1.pdf"
+        ),
+        "faculty_citation_validation_passed": True,
+        "research_evidence": "",
+        "emergency_response": "",
+    }
+    updated = synthesis_node_module.synthesis_node(state)
+    assert called == []
+    assert "[FAC_1]" in updated["proposed_answer"]
+    assert "[FAC_2]" in updated["proposed_answer"]
+    assert "Sources:" not in updated["proposed_answer"]

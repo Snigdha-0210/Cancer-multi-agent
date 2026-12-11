@@ -22,9 +22,11 @@ retriever = SemanticRetriever()
 
 def build_retrieval_queries(question: str) -> list[str]:
     """
-    Split a question asking for both risk factors and
-    early warning signs into two focused retrieval queries.
-    Other questions retain their original wording.
+    Decompose multi-part oncology questions into focused retrieval queries.
+    Handles risk-and-warning questions as well as general multi-entity
+    comparison questions (e.g., "differences between CT, MRI, PET, and
+    ultrasound in cancer diagnosis"). Single-topic questions keep their
+    original wording.
     """
     pattern = re.compile(
         r"^\s*What are the "
@@ -37,24 +39,47 @@ def build_retrieval_queries(question: str) -> list[str]:
         re.IGNORECASE,
     )
     match = pattern.match(question)
-    if not match:
-        return [question]
+    if match:
+        prefix = match.group("prefix") or ""
+        risk = match.group("risk")
+        warning = match.group("warning")
+        subject = match.group("subject").strip()
 
-    prefix = match.group("prefix") or ""
-    risk = match.group("risk")
-    warning = match.group("warning")
-    subject = match.group("subject").strip()
+        return [
+            f"What are the {prefix}{risk} for {subject}?",
+            (
+                "Melanoma early detection ABCDE rule asymmetry "
+                "irregular border uneven color diameter evolving "
+                "changes in mole or spot"
+                if "melanoma" in subject.lower()
+                else f"What are the {warning} for {subject}?"
+            ),
+        ]
 
-    return [
-        f"What are the {prefix}{risk} for {subject}?",
-        (
-            "Melanoma early detection ABCDE rule asymmetry "
-            "irregular border uneven color diameter evolving "
-            "changes in mole or spot"
-            if "melanoma" in subject.lower()
-            else f"What are the {warning} for {subject}?"
-        ),
-    ]
+    # General multi-entity comparison decomposition (e.g., "differences between
+    # CT, MRI, PET, and ultrasound in cancer diagnosis").
+    comp_match = re.search(
+        r"(?:differences?\s+between|compare|comparing)\s+"
+        r"(?P<items>.+?)"
+        r"(?:\s+(?P<prep>in|for|of)\s+(?P<context>[^?]+))?\s*\??\s*$",
+        question,
+        re.IGNORECASE,
+    )
+    if comp_match:
+        raw_items = comp_match.group("items").strip()
+        prep = comp_match.group("prep") or ""
+        context = (comp_match.group("context") or "").strip()
+        parts = [
+            p.strip(" ,.")
+            for p in re.split(r"\s*,\s*(?:and\s+)?|\s+and\s+|\s+vs\.?\s+|\s+versus\s+", raw_items, flags=re.IGNORECASE)
+            if p.strip(" ,.")
+        ]
+        if 2 <= len(parts) <= 5 and all(len(p.split()) <= 5 for p in parts):
+            suffix = f" {prep} {context}".strip() if context else ""
+            focused = [f"{item} {suffix}".strip() for item in parts]
+            return focused + [question]
+
+    return [question]
 
 
 # ============================================================
@@ -130,6 +155,21 @@ IMPORTANT RULES:
 18. Do not treat the similarity score as medical evidence.
     It is only an indication of semantic relevance.
 
+19. Stick closely to the exact clinical terminology written in
+    the cited source rather than substituting broader summary
+    terms (for example, do not claim "staging" unless the cited
+    passage itself states staging).
+
+20. When describing tables, classifications, or tumor subtypes,
+    include all distinguishing markers, grades, or thresholds
+    stated in the cited passage without omitting conditions.
+
+21. Write self-contained sentences that name their subject
+    explicitly (for example, write "Ultrasound uses..." or
+    "PET/CT is used...", never begin a bullet or sentence with
+    ambiguous pronouns like "It is..." or "This is..." relying
+    on a heading).
+
 Your response should contain:
 
 - A concise answer.
@@ -190,7 +230,7 @@ def ask_ollama(
         "stream": False,
         **({"think": False} if "qwen3" in MODEL_NAME.lower() else {}),
         "options": {
-            "temperature": 0.1,
+            "temperature": 0.0 if system_prompt == CITATION_VALIDATION_PROMPT else 0.1,
             "num_ctx": 8192,
             "num_predict": 1200,
         },
@@ -638,10 +678,11 @@ def retrieve_evidence(
         )
 
     # Retrieve evidence independently for each topic.
+    per_topic_k = max(2, min(top_k, 3)) if len(queries) > 2 else top_k
     topic_results = [
         retriever.search(
             query=query,
-            top_k=top_k,
+            top_k=per_topic_k,
         )
         for query in queries
     ]

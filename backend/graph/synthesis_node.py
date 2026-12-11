@@ -2,7 +2,10 @@ import re
 
 from backend.agents.synthesis_agent import synthesize_answer
 from backend.graph.state import AgentState
-from backend.graph.verification_node import is_evidence_limitation_caveat
+from backend.graph.verification_node import (
+    find_missing_comparison_concepts,
+    is_evidence_limitation_caveat,
+)
 
 
 def prune_uncited_synthesis_filler(answer: str) -> str:
@@ -124,7 +127,10 @@ def synthesis_node(state: AgentState) -> AgentState:
             maxsplit=1,
         )[0].strip()
         cleaned_faculty = prune_uncited_synthesis_filler(faculty_body)
-        if re.search(r"\[FAC_\d+\]", cleaned_faculty):
+        if (
+            re.search(r"\[FAC_\d+\]", cleaned_faculty)
+            and not find_missing_comparison_concepts(question, cleaned_faculty)
+        ):
             state["proposed_answer"] = cleaned_faculty
             return state
 

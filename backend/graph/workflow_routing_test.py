@@ -61,6 +61,21 @@ def test_revise_first_attempt():
     print("PASS: Revise recommendation on first attempt -> retry synthesis")
 
 
+def test_revise_faculty_only_triggers_research():
+    state = {
+        "verification_status": "FAIL",
+        "verification_recommended_action": "REVISE",
+        "verification_attempts": 1,
+        "faculty_evidence": "Partial PDF summary [FAC_1].",
+        "research_evidence": "",
+    }
+    result = route_after_verification(state)
+    assert result == "retry_research", (
+        f"Expected retry_research when only faculty_rag ran, got {result}"
+    )
+    print("PASS: Revise with faculty-only evidence -> retry research")
+
+
 def test_unknown():
     state = {
         "verification_status": "UNKNOWN",
@@ -78,6 +93,7 @@ if __name__ == "__main__":
     test_fail_first_attempt()
     test_fail_second_attempt()
     test_revise_first_attempt()
+    test_revise_faculty_only_triggers_research()
     test_unknown()
 
-    print("\nALL 5 VERIFICATION ROUTING TESTS PASSED")
+    print("\nALL 6 VERIFICATION ROUTING TESTS PASSED")

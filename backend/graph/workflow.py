@@ -99,11 +99,16 @@ def route_after_verification(state: AgentState) -> str:
 
     # Synthesis revision is retried when verification asks for REVISE
     # (e.g., citation formatting/grounding fix) within attempt limit.
+    # If only local Faculty RAG ran so far, widen evidence via external
+    # research before re-synthesizing so generic questions aren't capped
+    # by partial local PDF retrieval.
     if (
         verification_status == "FAIL"
         and recommended_action == "REVISE"
         and attempts < MAX_VERIFICATION_ATTEMPTS
     ):
+        if state.get("faculty_evidence") and not state.get("research_evidence"):
+            return "retry_research"
         return "retry_synthesis"
 
     return "verification_failed"

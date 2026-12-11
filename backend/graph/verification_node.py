@@ -473,6 +473,21 @@ def verification_node(state: AgentState) -> AgentState:
                         f"Final citation validation: {failure}"
                         for failure in failures
                     )
+                    for uc in final_citation_validation.get("uncited_claims", []):
+                        unsupported.append(f"Uncited claim to remove or cite: {uc}")
+                    for item in final_citation_validation.get("faculty_support", {}).get("not_supported", []):
+                        unsupported.append(
+                            f"Unsupported cited claim ({item.get('citation_id', '')}): {item.get('claim', '')}"
+                        )
+                    for item in final_citation_validation.get("faculty_support", {}).get("uncertain", []):
+                        unsupported.append(
+                            f"Uncertain cited claim ({item.get('citation_id', '')}): {item.get('claim', '')}"
+                        )
+                    for item in final_citation_validation.get("research_results", []):
+                        if not item.get("supported", True):
+                            unsupported.append(
+                                f"Unsupported research claim: {item.get('claim', '')}"
+                            )
                     verification_data[
                         "unsupported_or_problematic_claims"
                     ] = unsupported

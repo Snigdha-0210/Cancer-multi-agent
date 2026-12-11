@@ -59,7 +59,7 @@ def build_retrieval_queries(question: str) -> list[str]:
     # General multi-entity comparison decomposition (e.g., "differences between
     # CT, MRI, PET, and ultrasound in cancer diagnosis").
     comp_match = re.search(
-        r"(?:differences?\s+between|compare|comparing)\s+"
+        r"(?:differences?\s+between|compare|comparing|distinguish(?:ed)?\s+between)\s+"
         r"(?P<items>.+?)"
         r"(?:\s+(?P<prep>in|for|of)\s+(?P<context>[^?]+))?\s*\??\s*$",
         question,
@@ -77,6 +77,47 @@ def build_retrieval_queries(question: str) -> list[str]:
         if 2 <= len(parts) <= 5 and all(len(p.split()) <= 5 for p in parts):
             suffix = f" {prep} {context}".strip() if context else ""
             focused = [f"{item} {suffix}".strip() for item in parts]
+            return focused + [question]
+
+    # Multi-concept "differ" / example decomposition
+    # (e.g., "Explain how cancer stage, tumor grade, and molecular subtype differ,
+    # using breast cancer as an example.")
+    cleaned_q = re.sub(
+        r"\s*,?\s*using\s+(?P<example>[^,?]+?)(?:\s+as\s+an\s+example)?\s*[.?!]?\s*$",
+        "",
+        question,
+        flags=re.IGNORECASE,
+    )
+    example_match = re.search(
+        r",?\s*using\s+(?P<example>[^,?]+?)(?:\s+as\s+an\s+example)?\s*[.?!]?\s*$",
+        question,
+        re.IGNORECASE,
+    )
+    example_ctx = example_match.group("example").strip() if example_match else ""
+
+    differ_match = re.search(
+        r"(?:explain\s+how|how\s+do|how\s+does|how|describe\s+how)?\s*"
+        r"(?P<items>[^?]+?)\s+"
+        r"(?:differ|are\s+different|are\s+distinguished)\b"
+        r"(?:\s+(?:in|for|of)\s+(?P<ctx>[^.?]+))?",
+        cleaned_q,
+        re.IGNORECASE,
+    )
+    if differ_match:
+        raw_items = re.sub(
+            r"^(?:explain\s+how|explain|how\s+do|how\s+does|how|describe)\s+",
+            "",
+            differ_match.group("items").strip(),
+            flags=re.IGNORECASE,
+        )
+        ctx = (differ_match.group("ctx") or example_ctx).strip()
+        parts = [
+            p.strip(" ,.")
+            for p in re.split(r"\s*,\s*(?:and\s+)?|\s+and\s+", raw_items, flags=re.IGNORECASE)
+            if p.strip(" ,.")
+        ]
+        if 2 <= len(parts) <= 5 and all(len(p.split()) <= 5 for p in parts):
+            focused = [f"{item} {ctx}".strip() for item in parts]
             return focused + [question]
 
     return [question]
@@ -231,7 +272,7 @@ def ask_ollama(
         **({"think": False} if "qwen3" in MODEL_NAME.lower() else {}),
         "options": {
             "temperature": 0.0 if system_prompt == CITATION_VALIDATION_PROMPT else 0.1,
-            "num_ctx": 8192,
+            "num_ctx": 12288,
             "num_predict": 1200,
         },
     }
@@ -243,7 +284,7 @@ def ask_ollama(
         method="POST",
     )
 
-    with urllib.request.urlopen(request) as response:
+    with urllib.request.urlopen(request, timeout=300) as response:
         result = json.loads(
             response.read().decode("utf-8")
         )

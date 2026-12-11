@@ -165,3 +165,17 @@ def test_comparison_question_creates_focused_queries():
         "ultrasound in cancer diagnosis",
         question,
     ]
+
+
+def test_how_concepts_differ_creates_focused_queries():
+    question = (
+        "Explain how cancer stage, tumor grade, and molecular subtype "
+        "differ, using breast cancer as an example."
+    )
+    queries = build_retrieval_queries(question)
+    assert queries == [
+        "cancer stage breast cancer",
+        "tumor grade breast cancer",
+        "molecular subtype breast cancer",
+        question,
+    ]
